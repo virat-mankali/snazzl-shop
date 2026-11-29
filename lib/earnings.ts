@@ -39,6 +39,7 @@ export function periodRange(period: EarningsPeriod, now: number) {
 }
 const activeStatuses = new Set([
   "new",
+  "pending",
   "placed",
   "confirmed",
   "started",
@@ -56,48 +57,47 @@ export function orderGroup(status: string) {
   if (status === "delivered") return "delivered";
   return activeStatuses.has(status) ? "progress" : "excluded";
 }
-export function summarizeEarnings(
-  orders: EarningsOrder[],
+export function summarizeDays(
+  rows: import("./partner").Day[],
   start: number,
   end: number,
 ) {
+  const byDay = new Map(rows.map((row) => [row.day, row]));
   const daily = Array.from(
     { length: Math.ceil((end - start) / day) },
-    (_, i) => ({
-      timestamp: start + i * day,
-      label: dateLabel(start + i * day),
-      sales: 0,
-    }),
+    (_, i) => {
+      const timestamp = start + i * day;
+      return {
+        timestamp,
+        label: dateLabel(timestamp),
+        sales: byDay.get(timestamp)?.salesPaise ?? 0,
+      };
+    },
   );
-  let earned = 0,
-    pending = 0,
-    delivered = 0,
-    progress = 0,
-    units = 0,
-    excluded = 0;
-  for (const order of orders) {
-    if (order.createdAt < start || order.createdAt >= end) continue;
-    const group = orderGroup(order.status);
-    if (group === "delivered") {
-      earned += order.salesPaise;
-      delivered++;
-      units += order.units;
-      daily[Math.floor((order.createdAt - start) / day)].sales +=
-        order.salesPaise;
-    } else if (group === "progress") {
-      pending += order.salesPaise;
-      progress++;
-    } else excluded++;
+  const totals = {
+    earned: 0,
+    pending: 0,
+    delivered: 0,
+    progress: 0,
+    units: 0,
+    total: 0,
+    newCustomers: 0,
+  };
+  for (const row of rows) {
+    if (row.day < start || row.day >= end) continue;
+    totals.earned += row.salesPaise;
+    totals.pending += row.pendingPaise;
+    totals.delivered += row.delivered;
+    totals.progress += row.active;
+    totals.units += row.units;
+    totals.total += row.orders;
+    totals.newCustomers += row.newCustomers;
   }
   return {
-    earned,
-    pending,
-    delivered,
-    progress,
-    units,
-    excluded,
-    total: delivered + progress + excluded,
-    average: delivered ? Math.round(earned / delivered) : 0,
+    ...totals,
     daily,
+    average: totals.delivered
+      ? Math.round(totals.earned / totals.delivered)
+      : 0,
   };
 }

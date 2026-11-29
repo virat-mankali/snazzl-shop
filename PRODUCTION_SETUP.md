@@ -27,3 +27,22 @@ In `snazzl-products` → Settings → CORS Policy, allow `https://partner.snazzl
 Product images are publicly readable through Bunny using `R2_PUBLIC_BASE_URL` (`https://media.snazzl.shop`). Only uploads need signatures. Files become publicly readable when uploaded, so only public product media belongs here. Try-ons remain in the private bucket. No R2 credentials belong in this website.
 
 The unused `NEXT_PUBLIC_OPENAI_API_KEY` entry was removed from `.env.local`. AI provider credentials belong in Convex.
+
+## Partner reporting rollout
+
+The partner website and the main Snazzl Convex backend are released separately.
+Deploy the backend first. From the matching backend checkout, start the
+idempotent historical migration with
+`bunx convex run --prod partnerShop:backfill '{"cursor":null}'`.
+It schedules subsequent batches and records completion in
+`partnerIndexState`. Check that its row has `complete: true` before releasing
+the frontend. Re-running from the beginning safely skips indexed orders.
+New checkout, status, pickup, delivery and customer deletion transactions
+maintain the store projections as part of the original write.
+
+The website uses the existing production environment variables. Verify with a
+shop account that its Orders and Products contain only its own records and that
+Overview and Earnings show the same delivered merchandise sales for the same
+IST period. Packing labels and merchandise receipts are generated from the
+selected order. Refund amounts, bank settlements and tax invoices require
+records beyond the current order schema.

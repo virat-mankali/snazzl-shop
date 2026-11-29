@@ -1,5 +1,8 @@
 "use client";
 
+import type { PaginationResult } from "convex/server";
+import { useConvex, usePaginatedQuery, useQuery } from "convex/react";
+import { overview, earningsQuery } from "@/lib/partner";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -28,79 +31,98 @@ import {
   dateLabel,
   money,
   orderGroup,
-  summarizeEarnings,
+  summarizeDays,
   type EarningsOrder,
 } from "@/lib/earnings";
 
 type Props = {
-  orders: EarningsOrder[];
   start: number;
   end: number;
-  loading: boolean;
 };
 
-export default function EarningsDashboard({
-  orders,
-  start,
-  end,
-  loading,
-}: Props) {
+export default function EarningsDashboard({ start, end }: Props) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const summary = summarizeEarnings(orders, start, end);
-  const filtered = orders.filter(
-    (order) =>
-      (filter === "all" || orderGroup(order.status) === filter) &&
-      order.id.toLowerCase().includes(search.toLowerCase().trim()),
-  );
-  const lastPage = Math.max(0, Math.ceil(filtered.length / 10) - 1);
-  const currentPage = Math.min(page, lastPage);
-  const visible = filtered.slice(currentPage * 10, currentPage * 10 + 10);
+  const stats = useQuery(overview, { start, end });
+  const args = { start, end, group: filter, search };
+  const convex = useConvex();
+  const {
+    results: orders,
+    status,
+    loadMore,
+  } = usePaginatedQuery(earningsQuery, args, { initialNumItems: 10 });
+  const loading = !stats;
+  const summary = summarizeDays(stats?.daily ?? [], start, end);
+  const lastPage = Math.max(0, Math.ceil(orders.length / 10) - 1);
+  const currentPage = status === "Exhausted" ? Math.min(page, lastPage) : page;
+  const visible = orders.slice(currentPage * 10, currentPage * 10 + 10);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const period = `${dateLabel(start)} – ${dateLabel(end - 1)}`;
   const value = (amount: number) => (loading ? "—" : money(amount));
 
-  function exportOrders() {
-    const rows = [
-      [
-        "Order",
-        "Placed (IST)",
-        "Status",
-        "Payment",
-        "Units",
-        "Product sales (INR)",
-        "Included in gross earnings",
-      ],
-      ...filtered.map((order) => [
-        order.id,
-        new Date(order.createdAt).toLocaleString("en-IN", {
-          timeZone: "Asia/Kolkata",
-        }),
-        order.status,
-        order.paymentMethod,
-        String(order.units),
-        (order.salesPaise / 100).toFixed(2),
-        orderGroup(order.status) === "delivered" ? "Yes" : "No",
-      ]),
-    ];
-    const csv = rows
-      .map((row) =>
-        row
-          .map(
-            (cell) =>
-              `"${(/^[=+@\-\t\r]/.test(cell) ? "'" : "") + cell.replaceAll('"', '""')}"`,
-          )
-          .join(","),
-      )
-      .join("\r\n");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-    );
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `snazzl-earnings-${new Date(start + 330 * 60000).toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function exportOrders() {
+    setExporting(true);
+    setExportError("");
+    try {
+      let cursor: string | null = null;
+      const filtered: EarningsOrder[] = [];
+      for (;;) {
+        const batch: PaginationResult<EarningsOrder> = await convex.query(
+          earningsQuery,
+          { ...args, paginationOpts: { cursor, numItems: 200 } },
+        );
+        filtered.push(...batch.page);
+        if (batch.isDone) break;
+        cursor = batch.continueCursor;
+      }
+
+      const rows = [
+        [
+          "Order",
+          "Placed (IST)",
+          "Status",
+          "Payment",
+          "Units",
+          "Product sales (INR)",
+          "Included in gross earnings",
+        ],
+        ...filtered.map((order) => [
+          order.id,
+          new Date(order.createdAt).toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+          }),
+          order.status,
+          order.paymentMethod,
+          String(order.units),
+          (order.salesPaise / 100).toFixed(2),
+          orderGroup(order.status) === "delivered" ? "Yes" : "No",
+        ]),
+      ];
+      const csv = rows
+        .map((row) =>
+          row
+            .map(
+              (cell) =>
+                `"${(/^[=+@\-\t\r]/.test(cell) ? "'" : "") + cell.replaceAll('"', '""')}"`,
+            )
+            .join(","),
+        )
+        .join("\r\n");
+      const url = URL.createObjectURL(
+        new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+      );
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `snazzl-earnings-${new Date(start + 330 * 60000).toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setExportError("Could not export the report. Try again.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
@@ -364,13 +386,14 @@ export default function EarningsDashboard({
           <button
             type="button"
             onClick={exportOrders}
-            disabled={loading || !filtered.length}
+            disabled={exporting || !orders.length}
             className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ArrowDownToLine size={15} />
-            Export CSV
+            {exporting ? "Exporting…" : "Export CSV"}
           </button>
         </div>
+        {exportError && <p role="alert">{exportError}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3 border-y border-neutral-200 bg-neutral-50/60 px-5 py-3">
           <div className="flex flex-wrap gap-1" aria-label="Filter orders">
             {[
@@ -407,23 +430,24 @@ export default function EarningsDashboard({
             />
           </label>
         </div>
-        {loading ? (
+        {status === "LoadingFirstPage" ||
+        (status === "LoadingMore" && !visible.length) ? (
           <div
             role="status"
             className="p-12 text-center text-sm text-neutral-500"
           >
-            Calculating complete totals…
+            Loading orders…
           </div>
         ) : !visible.length ? (
           <div className="p-12 text-center">
             <ShoppingBag size={25} className="mx-auto mb-3 text-neutral-400" />
             <p className="font-medium">
-              {orders.length
+              {summary.total
                 ? "No matching orders"
                 : "A fresh start for this period"}
             </p>
             <p className="mt-2 text-sm text-neutral-500">
-              {orders.length
+              {summary.total
                 ? "Try another order ID or change the status filter."
                 : "Your orders and earnings will appear here when customers shop with you."}
             </p>
@@ -489,12 +513,12 @@ export default function EarningsDashboard({
             </table>
           </div>
         )}
-        {!loading && filtered.length > 0 && (
+        {!loading && (orders.length > 0 || status === "CanLoadMore") && (
           <div className="flex items-center justify-between border-t border-neutral-200 px-5 py-4 text-xs text-neutral-500">
             <span>
-              {currentPage * 10 + 1}–
-              {Math.min((currentPage + 1) * 10, filtered.length)} of{" "}
-              {filtered.length} orders
+              {visible.length
+                ? "Page " + (currentPage + 1)
+                : "Continue searching orders"}
             </span>
             <div className="flex gap-2">
               <button
@@ -509,8 +533,13 @@ export default function EarningsDashboard({
               <button
                 type="button"
                 aria-label="Next page"
-                disabled={currentPage === lastPage}
-                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage >= lastPage && status !== "CanLoadMore"}
+                onClick={() => {
+                  if (currentPage >= lastPage && status === "CanLoadMore")
+                    loadMore(10);
+                  if (orders.length >= (currentPage + 1) * 10)
+                    setPage(currentPage + 1);
+                }}
                 className="rounded-lg border border-neutral-200 p-2 hover:bg-neutral-50 disabled:opacity-30"
               >
                 <ChevronRight size={15} />

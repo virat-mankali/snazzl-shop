@@ -1,290 +1,261 @@
-'use client';
+"use client";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
+import { usePaginatedQuery, useMutation } from "convex/react";
+import { makeFunctionReference } from "convex/server";
+import ShopAuthGuard from "@/components/ShopAuthGuard";
+import ShopSidebar from "@/components/ShopSidebar";
+import ShopTopbar from "@/components/ShopTopbar";
+import OTPVerificationModal from "@/components/OTPVerificationModal";
+import { ordersQuery, changeStatus, type PartnerOrder } from "@/lib/partner";
+import { dateLabel, money } from "@/lib/earnings";
+import { flushSync } from "react-dom";
 
-import { useState, useMemo } from 'react';
-import { Search } from 'lucide-react';
-import OrderCard, { Order, OrderStatus } from '@/components/OrderCard';
-import ShopAuthGuard from '@/components/ShopAuthGuard';
-import OTPVerificationModal from '@/components/OTPVerificationModal';
-import ShopSidebar from '@/components/ShopSidebar';
-import ShopTopbar from '@/components/ShopTopbar';
-import { useQuery, useMutation } from 'convex/react';
-import { makeFunctionReference } from 'convex/server';
+const verify = makeFunctionReference<
+  "mutation",
+  { orderId: string; otp: string },
+  { success: boolean; message: string }
+>("orders:verifyShopOTP");
+const tabs = [
+  ["", "All orders"],
+  ["new", "New"],
+  ["processing", "Processing"],
+  ["transit", "In transit"],
+  ["delivered", "Delivered"],
+  ["closed", "Closed"],
+];
 
-type TabType = 'All Orders' | 'placed' | 'confirmed' | 'shipped' | 'delivered';
-
-type ConvexOrderItem = {
-  productId: string;
-  productName: string;
-  productImage?: string;
-  selectedColor: string;
-  selectedSize?: number | string;
-  quantity: number;
-  price: number;
-};
-
-type ConvexOrderRecord = {
-  _id: string;
-  orderId: string;
-  customerName: string;
-  createdAt: number;
-  paymentMethod: string;
-  orderStatus: string;
-  amount: number;
-  items: ConvexOrderItem[];
-};
-
-type VerifyResult = {
-  success: boolean;
-  message: string;
-};
-
-const getMyShopOrders = makeFunctionReference<"query">("orders:getMyShopOrders");
-const updateOrderStatusMutation = makeFunctionReference<"mutation">(
-  "orders:updateOrderStatus"
-);
-const verifyShopOTPMutation = makeFunctionReference<"mutation">(
-  "orders:verifyShopOTP"
-);
-
-export default function OrdersPage() {
-  const [selectedTab, setSelectedTab] = useState<TabType>('All Orders');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [otpModalOpen, setOtpModalOpen] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<string>('');
-
-  const queriedConvexOrders = useQuery(getMyShopOrders) as
-    | ConvexOrderRecord[]
-    | undefined;
-  const convexOrders = useMemo(
-    () => queriedConvexOrders ?? [],
-    [queriedConvexOrders]
+function OrderItems({ order }: { order: PartnerOrder }) {
+  return (
+    <ul className="divide-y">
+      {order.items.map((item, i) => (
+        <li className="flex justify-between gap-3 py-2" key={i}>
+          {item.productImage && (
+            <img
+              src={item.productImage}
+              alt=""
+              width={44}
+              height={44}
+              className="h-11 w-11 rounded object-cover print:hidden"
+            />
+          )}
+          <span className="flex-1">
+            {item.productName} · {item.selectedColor} · Size {item.selectedSize}{" "}
+            × {item.quantity}
+          </span>
+          <span>{money(Math.round(item.price * item.quantity * 100))}</span>
+        </li>
+      ))}
+    </ul>
   );
+}
 
-  // Map Convex status to display status
-  const getDisplayStatus = (status: string): OrderStatus => {
-    switch (status) {
-      case 'new':
-        return 'New Order';
-      case 'started':
-        return 'Started';
-      case 'accepted':
-        return 'Accepted';
-      case 'rejected':
-        return 'Rejected';
-      case 'assigned':
-        return 'Assigned';
-      case 'picked':
-        return 'Picked';
-      case 'delivering':
-        return 'Delivering';
-      case 'delivered':
-        return 'Delivered';
-      default:
-        return 'New Order';
-    }
-  };
-
-  // Transform Convex orders to OrderCard format
-  const orders = useMemo<Order[]>(() => {
-    return convexOrders.map((order) => ({
-      id: order._id,
-      orderId: order.orderId,
-      customerName: order.customerName,
-      orderDate: new Date(order.createdAt).toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-      }),
-      paymentMethod: order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Online Payment',
-      status: getDisplayStatus(order.orderStatus),
-      amount: order.amount,
-      products: order.items.map((item) => ({
-        id: item.productId,
-        name: item.productName,
-        image: item.productImage || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=400&h=400&fit=crop',
-        color: item.selectedColor,
-        size: String(item.selectedSize ?? ''),
-        quantity: item.quantity,
-        price: item.price
-      }))
-    }));
-  }, [convexOrders]);
-
-  const tabs: { label: TabType; count: number }[] = [
-    { label: 'All Orders', count: orders.length },
-    { label: 'placed', count: orders.filter((o) => o.status === 'New Order').length },
-    { label: 'confirmed', count: orders.filter((o) => o.status === 'Accepted' || o.status === 'Rejected').length },
-    { label: 'shipped', count: orders.filter((o) => o.status === 'Delivering' || o.status === 'Assigned').length },
-    { label: 'delivered', count: orders.filter((o) => o.status === 'Delivered').length }
-  ];
-
-  const filteredOrders = orders.filter((order) => {
-    const matchesTab = selectedTab === 'All Orders' ||
-      (selectedTab === 'placed' && order.status === 'New Order') ||
-      (selectedTab === 'confirmed' && (order.status === 'Accepted' || order.status === 'Rejected')) ||
-      (selectedTab === 'shipped' && (order.status === 'Delivering' || order.status === 'Assigned')) ||
-      (selectedTab === 'delivered' && order.status === 'Delivered');
-
-    const matchesSearch = searchQuery === '' ||
-      order.orderId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      order.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      order.status.toLowerCase().includes(searchQuery.toLowerCase());
-
-    return matchesTab && matchesSearch;
-  });
-
-  // Mutation to update order status using string-based function name
-  const updateOrderStatus = useMutation(updateOrderStatusMutation);
-  const verifyShopOTP = useMutation(verifyShopOTPMutation);
-
-  const handleAccept = async (orderId: string) => {
+function OrderRoute() {
+  const params = useSearchParams();
+  return (
+    <Orders
+      key={params.toString()}
+      initialGroup={params.get("group") === "new" ? "new" : ""}
+      initialSearch={params.get("q") ?? ""}
+    />
+  );
+}
+function Orders({
+  initialGroup,
+  initialSearch,
+}: {
+  initialGroup: string;
+  initialSearch: string;
+}) {
+  const [group, setGroup] = useState(initialGroup);
+  const [search, setSearch] = useState(initialSearch);
+  const [otp, setOtp] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [print, setPrint] = useState<{
+    order: PartnerOrder;
+    title: string;
+  } | null>(null);
+  const update = useMutation(changeStatus);
+  const verifyPickup = useMutation(verify);
+  const { results, status, loadMore } = usePaginatedQuery(
+    ordersQuery,
+    { search, ...(group ? { group } : {}) },
+    { initialNumItems: 25 },
+  );
+  async function decide(orderId: string, status: "accepted" | "rejected") {
+    setError("");
+    setBusy(true);
     try {
-      await updateOrderStatus({ orderId, status: 'accepted' });
-    } catch (error) {
-      console.error('Failed to accept order:', error);
+      await update({ orderId, status });
+    } catch {
+      setError(
+        "Could not update the order. Check its current status and try again.",
+      );
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleReject = async (orderId: string) => {
-    try {
-      await updateOrderStatus({ orderId, status: 'rejected' });
-    } catch (error) {
-      console.error('Failed to reject order:', error);
-    }
-  };
-
-  const handlePrintLabel = (orderId: string) => {
-    console.log('Print label:', orderId);
-    // TODO: Implement print label logic
+  }
+  function printOrder(order: PartnerOrder, title: string) {
+    flushSync(() => setPrint({ order, title }));
     window.print();
-  };
-
-  const handleCancelOrder = async (orderId: string) => {
-    try {
-      await updateOrderStatus({ orderId, status: 'rejected' });
-    } catch (error) {
-      console.error('Failed to cancel order:', error);
-    }
-  };
-
-  const handleInvoice = (orderId: string) => {
-    console.log('Generate invoice:', orderId);
-    // TODO: Implement invoice generation logic
-  };
-
-  const handleHandToAgent = (orderId: string) => {
-    console.log('Opening OTP modal for order:', orderId);
-    setSelectedOrderId(orderId);
-    setOtpModalOpen(true);
-  };
-
-  const handleVerifyOTP = async (otp: string) => {
-    try {
-      const result = (await verifyShopOTP({
-        orderId: selectedOrderId,
-        otp,
-      })) as VerifyResult;
-      return result;
-    } catch (error) {
-      console.error('Failed to verify OTP:', error);
-      return { success: false, message: 'Verification failed. Please try again.' };
-    }
-  };
-
+  }
+  return (
+    <>
+      <div className="flex min-h-screen bg-neutral-50 text-neutral-900 print:hidden">
+        <ShopSidebar activeItem="orders" />
+        <div className="min-w-0 flex-1">
+          <ShopTopbar title="Orders">
+            <input
+              aria-label="Search orders"
+              placeholder="Order ID, customer or status"
+              className="min-w-0 rounded border p-2"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </ShopTopbar>
+          <main className="space-y-3 p-4 sm:p-6">
+            <div className="flex flex-wrap gap-1">
+              {tabs.map(([value, label]) => (
+                <button
+                  key={value}
+                  aria-pressed={group === value}
+                  onClick={() => setGroup(value)}
+                  className={
+                    group === value
+                      ? "rounded bg-black px-3 py-2 text-white"
+                      : "rounded border bg-white px-3 py-2"
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {error && <p role="alert">{error}</p>}
+            {status === "LoadingFirstPage" && (
+              <p role="status">Loading orders…</p>
+            )}
+            {status === "Exhausted" && !results.length && (
+              <p>No matching orders.</p>
+            )}
+            {results.map((order) => (
+              <article
+                key={order._id}
+                className="space-y-3 rounded-xl border bg-white p-4"
+              >
+                <header className="flex flex-wrap justify-between gap-2">
+                  <div>
+                    <strong>{order.customerName}</strong>
+                    <p className="text-sm">
+                      {order.orderId} · {dateLabel(order.createdAt)}
+                    </p>
+                  </div>
+                  <span>{order.orderStatus.replaceAll("_", " ")}</span>
+                </header>
+                {!order.singleStore && (
+                  <p className="text-sm">
+                    Contact operations to update this multi-store order.
+                  </p>
+                )}
+                <OrderItems order={order} />
+                <div className="flex justify-between">
+                  <span>
+                    {order.paymentMethod === "cod"
+                      ? "Cash on delivery"
+                      : order.paymentMethod}
+                  </span>
+                  <strong>{money(Math.round(order.amount * 100))}</strong>
+                </div>
+                <div className="flex flex-wrap gap-2 text-sm">
+                  {order.singleStore &&
+                    ["new", "pending", "confirmed"].includes(
+                      order.orderStatus,
+                    ) && (
+                      <button
+                        disabled={busy}
+                        onClick={() => decide(order.orderId, "accepted")}
+                      >
+                        Accept order
+                      </button>
+                    )}
+                  {order.singleStore &&
+                    [
+                      "new",
+                      "pending",
+                      "confirmed",
+                      "accepted",
+                      "started",
+                      "assigned",
+                    ].includes(order.orderStatus) && (
+                      <button
+                        disabled={busy}
+                        onClick={() => decide(order.orderId, "rejected")}
+                      >
+                        {order.singleStore &&
+                        ["new", "pending", "confirmed"].includes(
+                          order.orderStatus,
+                        )
+                          ? "Reject order"
+                          : "Cancel order"}
+                      </button>
+                    )}
+                  {order.singleStore && order.orderStatus === "started" && (
+                    <button onClick={() => setOtp(order.orderId)}>
+                      Verify pickup OTP
+                    </button>
+                  )}
+                  <button onClick={() => printOrder(order, "Packing label")}>
+                    Print packing label
+                  </button>
+                  {order.orderStatus === "delivered" && (
+                    <button
+                      onClick={() => printOrder(order, "Merchandise receipt")}
+                    >
+                      Print merchandise receipt
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+            {status === "CanLoadMore" && (
+              <button onClick={() => loadMore(25)}>Load more orders</button>
+            )}
+            {status === "LoadingMore" && <p>Loading more orders…</p>}
+          </main>
+        </div>
+        <OTPVerificationModal
+          isOpen={!!otp}
+          onClose={() => setOtp("")}
+          orderId={otp}
+          onVerify={(code) => verifyPickup({ orderId: otp, otp: code })}
+        />
+      </div>
+      {print && (
+        <section className="hidden p-8 text-black print:block">
+          <h1 className="text-2xl font-bold">{print.title}</h1>
+          <p>
+            {print.order.orderId} ·{" "}
+            {new Date(print.order.createdAt).toLocaleDateString("en-IN", {
+              timeZone: "Asia/Kolkata",
+            })}
+          </p>
+          <h2 className="mt-4 font-bold">{print.order.customerName}</h2>
+          <p>{print.order.deliveryAddress}</p>
+          <OrderItems order={print.order} />
+          <p>
+            Merchandise total · {money(Math.round(print.order.amount * 100))}
+          </p>
+        </section>
+      )}
+    </>
+  );
+}
+export default function Page() {
   return (
     <ShopAuthGuard>
-    <div className="flex min-h-screen bg-[#FAFAFA]">
-      <ShopSidebar activeItem="orders" />
-      <div className="min-w-0 flex-1">
-      <ShopTopbar title="Orders" description="Accept, reject and hand over active customer orders.">
-        <div className="relative hidden md:block">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
-          <input
-            type="text"
-            placeholder="Search by ID, name, status"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-9 w-72 rounded-lg border border-neutral-200 bg-neutral-50 pl-9 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#171717] focus:bg-white focus:ring-3 focus:ring-[#D4D4D4]"
-          />
-        </div>
-      </ShopTopbar>
-
-      {/* Main Content */}
-      <main className="p-6">
-        {/* Tabs */}
-        <div className="mb-6 flex items-center gap-1 rounded-xl border border-neutral-200 bg-white p-2 shadow-sm">
-          {tabs.map((tab) => {
-            const displayLabel = tab.label === 'All Orders' ? 'All Orders' :
-              tab.label === 'placed' ? 'New Orders' :
-              tab.label === 'confirmed' ? 'Processed' :
-              tab.label === 'shipped' ? 'In Transit' :
-              'Delivered';
-            
-            return (
-              <button
-                key={tab.label}
-                onClick={() => setSelectedTab(tab.label)}
-                className={`relative rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  selectedTab === tab.label
-                    ? 'bg-[#171717] text-white'
-                    : 'text-neutral-600 hover:bg-neutral-50 hover:text-[#171717]'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  {displayLabel} ({tab.count})
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Table Header */}
-        <div className="rounded-t-xl border border-neutral-200 bg-white px-4 py-3 shadow-sm">
-          <div className="grid grid-cols-5 gap-4 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-            <div>Product</div>
-            <div className="text-center">Price</div>
-            <div className="text-center">Payment</div>
-            <div className="text-center">Status</div>
-            <div className="text-right">Action</div>
-          </div>
-        </div>
-
-        {/* Orders List */}
-        <div className="mt-2">
-          {queriedConvexOrders === undefined ? (
-            <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center shadow-sm">
-              <p className="text-neutral-500">Loading orders...</p>
-            </div>
-          ) : filteredOrders.length > 0 ? (
-            filteredOrders.map((order) => (
-              <OrderCard
-                key={order.id}
-                order={order}
-                onAccept={handleAccept}
-                onReject={handleReject}
-                onPrintLabel={handlePrintLabel}
-                onCancelOrder={handleCancelOrder}
-                onInvoice={handleInvoice}
-                onHandToAgent={handleHandToAgent}
-              />
-            ))
-          ) : (
-            <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center shadow-sm">
-              <p className="text-neutral-500">No orders found</p>
-            </div>
-          )}
-        </div>
-      </main>
-
-      {/* OTP Verification Modal */}
-      <OTPVerificationModal
-        isOpen={otpModalOpen}
-        onClose={() => setOtpModalOpen(false)}
-        orderId={selectedOrderId}
-        onVerify={handleVerifyOTP}
-      />
-      </div>
-    </div>
+      <Suspense fallback={<p>Loading orders…</p>}>
+        <OrderRoute />
+      </Suspense>
     </ShopAuthGuard>
   );
 }

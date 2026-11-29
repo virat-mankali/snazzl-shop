@@ -44,7 +44,7 @@ const navItems = [
   {
     id: "analytics",
     label: "Analytics",
-    href: null,
+    href: "/analytics",
     icon: BarChart2,
   },
 ] satisfies {
@@ -86,23 +86,6 @@ export default function ShopSidebar({ activeItem }: ShopSidebarProps) {
                 : "text-neutral-400 hover:bg-white/10 hover:text-white"
             }`;
 
-            if (!item.href) {
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-label={item.label}
-                  className={`${className} group relative cursor-default`}
-                >
-                  <Icon size={18} />
-                  <span className="hidden sm:inline">{item.label}</span>
-                  <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 rounded-full bg-white px-2 py-0.5 text-xs text-neutral-900 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                    Coming Soon
-                  </span>
-                </button>
-              );
-            }
-
             return (
               <Link
                 key={item.id}
@@ -122,7 +105,7 @@ export default function ShopSidebar({ activeItem }: ShopSidebarProps) {
           <div className="text-xs font-medium text-neutral-400">Today</div>
           <div className="mt-1 text-lg font-semibold">Live operations</div>
           <p className="mt-1 text-xs leading-5 text-neutral-400">
-            Track new orders, stock and payouts from one place.
+            Track orders, stock and delivered sales.
           </p>
         </div>
       </div>

@@ -26,6 +26,7 @@ export type ProductRecord = {
     discount: number;
   };
   stock?: number;
+  deliveredUnits?: number;
   material: string;
   size: { fit: string; available_sizes: number[] };
   colors: { name: string; picker: string }[];

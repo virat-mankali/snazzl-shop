@@ -1,6 +1,7 @@
 "use client";
 
-import { Bell, Search } from "lucide-react";
+import { Bell } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import ProfileButton from "./ProfileButton";
 
@@ -28,22 +29,15 @@ export default function ShopTopbar({
         </div>
 
         <div className="flex items-center gap-3">
-          {children ?? (
-            <div className="relative hidden md:block">
-              <Search
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400"
-                size={16}
-              />
-              <input
-                type="text"
-                placeholder="Search"
-                className="h-9 w-64 rounded-lg border border-neutral-200 bg-neutral-50 pl-9 pr-3 text-sm text-neutral-900 outline-none transition focus:border-[#171717] focus:bg-white focus:ring-3 focus:ring-[#D4D4D4]"
-              />
-            </div>
-          )}
-          <button className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition hover:border-neutral-300 hover:bg-neutral-50">
+          {children}
+          <Link
+            href="/orders?group=new"
+            title="Orders awaiting acceptance"
+            aria-label="Orders awaiting acceptance"
+            className="rounded-lg border p-2"
+          >
             <Bell size={17} />
-          </button>
+          </Link>
           <ProfileButton />
         </div>
       </div>

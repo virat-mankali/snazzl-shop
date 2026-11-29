@@ -3,7 +3,7 @@ import { memo } from 'react';
 interface ProductCardProps {
   id: string;
   name: string;
-  image: string;
+  image?: string;
   price: number;
   salePrice?: number | null;
   stock: number;
@@ -28,11 +28,11 @@ function ProductCard({
   return (
     <div className="relative overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-neutral-300 hover:shadow-md focus-within:ring-2 focus-within:ring-neutral-800 focus-within:ring-offset-2">
       <div className="relative aspect-[4/3] bg-neutral-100">
-        <img
+        {image ? <img
           src={image}
           alt={name}
           className="w-full h-full object-cover"
-        />
+        /> : <span className="grid h-full place-items-center text-sm text-neutral-500">No photo</span>}
         {salePrice != null && (
           <div className="absolute right-3 top-3 rounded-full bg-[#171717] px-2.5 py-1 shadow-sm">
             <span className="text-xs font-semibold text-white">Sale</span>
@@ -66,7 +66,7 @@ function ProductCard({
             <span className="font-semibold text-neutral-900">{stock}</span>
           </div>
           <div className="px-3 py-2">
-            <span className="block text-neutral-500">Sold</span>
+            <span className="block text-neutral-500">Units delivered</span>
             <span className="font-semibold text-neutral-900">{sold}</span>
           </div>
         </div>

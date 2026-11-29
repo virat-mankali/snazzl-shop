@@ -1,11 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  periodRange,
-  summarizeEarnings,
-  orderGroup,
-  type EarningsOrder,
-} from "../lib/earnings";
+import { periodRange, summarizeDays, orderGroup } from "../lib/earnings";
 
 describe("partner earnings", () => {
   test("uses IST calendar boundaries, including year rollover and leap years", () => {
@@ -26,43 +21,39 @@ describe("partner earnings", () => {
     const days = periodRange("90days", Date.parse("2026-11-14T00:00:00Z"));
     assert.equal((days.end - days.start) / 86400000, 90);
   });
-  test("counts delivered sales only, excludes cancelled/refunded/unknown statuses, and sums integer paise", () => {
-    const { start, end } = periodRange(
+  test("sums only daily store totals in the period and preserves empty days", () => {
+    const start = periodRange(
       "month",
       Date.parse("2026-11-14T00:00:00Z"),
-    );
-    const row: EarningsOrder = {
-      id: "order",
-      status: "delivered",
-      createdAt: start,
-      salesPaise: 10010,
+    ).start;
+    const end = start + 2 * 86400000;
+    const row = {
+      day: start,
+      orders: 7,
+      active: 2,
+      delivered: 2,
+      newCustomers: 1,
       units: 2,
-      paymentMethod: "online",
+      salesPaise: 30030,
+      pendingPaise: 50000,
     };
-    const orders = [
-      row,
-      { ...row, salesPaise: 20020 },
-      { ...row, status: "picked_up", salesPaise: 50000 },
-      ...["cancelled", "rejected", "refunded", "mystery"].map((status) => ({
-        ...row,
-        status,
-      })),
-      { ...row, createdAt: end },
-      { ...row, createdAt: start - 1 },
-    ];
-    const totals = summarizeEarnings(orders, start, end);
-    assert.equal(totals.earned, 30030);
-    assert.equal(totals.pending, 50000);
-    assert.equal(totals.delivered, 2);
-    assert.equal(totals.average, 15015);
-    assert.equal(totals.units, 4);
-    assert.equal(totals.total, 7);
-    assert.equal(totals.excluded, 4);
-    assert.equal(
-      totals.daily.reduce((sum, day) => sum + day.sales, 0),
-      totals.earned,
+    const summary = summarizeDays(
+      [row, { ...row, day: end }, { ...row, day: start - 86400000 }],
+      start,
+      end,
     );
+    assert.equal(summary.earned, 30030);
+    assert.equal(summary.pending, 50000);
+    assert.equal(summary.average, 15015);
+    assert.equal(summary.newCustomers, 1);
+    assert.equal(summary.total, 7);
+    assert.deepEqual(
+      summary.daily.map((d) => d.sales),
+      [30030, 0],
+    );
+    assert.equal(summarizeDays([], start, end).average, 0);
+    for (const status of ["cancelled", "rejected", "refunded", "unknown"])
+      assert.equal(orderGroup(status), "excluded");
     assert.equal(orderGroup("delivering"), "progress");
-    assert.equal(summarizeEarnings([], start, end).average, 0);
   });
 });

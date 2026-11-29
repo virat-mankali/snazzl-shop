@@ -1,37 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useConvexAuth, usePaginatedQuery } from "convex/react";
-import { makeFunctionReference, type PaginationOptions } from "convex/server";
 import ShopAuthGuard from "@/components/ShopAuthGuard";
 import ShopSidebar from "@/components/ShopSidebar";
 import ShopTopbar from "@/components/ShopTopbar";
 import EarningsDashboard from "@/components/EarningsDashboard";
-import {
-  periodRange,
-  type EarningsOrder,
-  type EarningsPeriod,
-} from "@/lib/earnings";
-
-const earningsQuery = makeFunctionReference<
-  "query",
-  { start: number; end: number; paginationOpts: PaginationOptions },
-  { page: EarningsOrder[]; isDone: boolean; continueCursor: string }
->("partnerEarnings:list");
+import { periodRange, type EarningsPeriod } from "@/lib/earnings";
 
 function EarningsContent() {
-  const { isAuthenticated } = useConvexAuth();
   const [period, setPeriod] = useState<EarningsPeriod>("month");
   const [now, setNow] = useState(() => Date.now());
   const { start, end } = periodRange(period, now);
-  const { results, status, loadMore } = usePaginatedQuery(
-    earningsQuery,
-    isAuthenticated ? { start, end } : "skip",
-    { initialNumItems: 200 },
-  );
-  useEffect(() => {
-    if (status === "CanLoadMore") loadMore(200);
-  }, [status, loadMore]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => clearInterval(timer);
@@ -78,13 +57,7 @@ function EarningsContent() {
             ))}
           </div>
         </div>
-        <EarningsDashboard
-          key={period}
-          orders={results}
-          start={start}
-          end={end}
-          loading={status !== "Exhausted"}
-        />
+        <EarningsDashboard key={period} start={start} end={end} />
       </div>
     </div>
   );
