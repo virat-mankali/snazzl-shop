@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState, useRef } from 'react';
-import { X, Upload, Trash2, ChevronDown } from 'lucide-react';
+import { X, ChevronDown } from 'lucide-react';
 import { useAction, useMutation } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { ConvexError } from 'convex/values';
@@ -10,6 +10,7 @@ import {
   getProductCategorySection,
   productCategories,
 } from '@/lib/productCategories';
+import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
 
@@ -35,12 +36,20 @@ const FITS = [
   'Tailored Fit'
 ];
 
-interface ImageUpload {
-  id: string;
-  file: File;
-  preview: string;
-  label: string;
+type ColorRow = {
+  id: number;
+  name: string;
+  picker: string;
+  saved?: ProductRecord['product_images'];
+  drafts: Partial<Record<PhotoSlot, PhotoDraft | null>>;
+};
+
+function previewOf(row: ColorRow, slot: PhotoSlot) {
+  const draft = row.drafts[slot];
+  return draft === null ? undefined : draft?.preview ?? row.saved?.[slot];
 }
+
+const blankColor = (id: number): ColorRow => ({ id, name: '', picker: '#000000', drafts: {} });
 
 const addProductMutation = makeFunctionReference<"mutation">(
   "products:addProduct"
@@ -68,17 +77,18 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [original] = useState(product);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [images, setImages] = useState<ImageUpload[]>([]);
-  const [photoDrafts, setPhotoDrafts] = useState<Partial<Record<PhotoSlot, PhotoDraft>>>({});
-  const photoPreviews = useRef<Partial<Record<PhotoSlot, string>>>({});
-  const [coverImage, setCoverImage] = useState<{ file: File | null; preview: string | null }>({ 
-    file: null, 
-    preview: null 
-  });
   const [productName, setProductName] = useState(original?.product_name ?? '');
-  const [colors, setColors] = useState(() => original?.colors?.length
-    ? original.colors.map((color) => ({ ...color }))
-    : [{ name: '', picker: '#000000' }]);
+  const [colors, setColors] = useState<ColorRow[]>(() => original?.colors?.length
+    ? original.colors.map((color, id) => ({
+        ...color, id, drafts: {},
+        saved: id === 0 ? original.product_images : original.colorGalleries?.find(g => g.color === color.name)?.images,
+      }))
+    : [{ ...blankColor(0), saved: original?.product_images }]);
+  const nextId = useRef(colors.length);
+  const [activeId, setActiveId] = useState(0);
+  const active = colors.find(row => row.id === activeId) ?? colors[0];
+  const emptyViews = photoViews.filter(([slot]) => !previewOf(active, slot));
+  const photoPreviews = useRef(new Set<string>());
   const [mainCategory, setMainCategory] = useState(original?.category?.main_category ?? '');
   const [subCategory, setSubCategory] = useState(original?.category?.sub_category ?? '');
   const [subSubCategory, setSubSubCategory] = useState(original?.category?.sub_sub_category ?? '');
@@ -93,16 +103,6 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [showFitDropdown, setShowFitDropdown] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string>('');
   
-  const coverInputRef = useRef<HTMLInputElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
-
-  const imageLabels = [
-    'Product front side image',
-    'Product left side image',
-    'Product back side image',
-    'Product right side image'
-  ];
-
   const commonSizes = [...new Set([28, 30, 32, 34, 36, 38, 40, 42, ...(original?.size?.available_sizes ?? [])])].sort((a, b) => a - b);
   const selectedMainCategory = getProductCategory(mainCategory);
   const selectedSubCategory = getProductCategorySection(mainCategory, subCategory);
@@ -113,38 +113,6 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
     } else {
       setAvailableSizes([...availableSizes, size].sort((a, b) => a - b));
     }
-  };
-
-  const handleCoverImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const preview = URL.createObjectURL(file);
-      setCoverImage({ file, preview });
-    }
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && images.length < 4) {
-      const newImages: ImageUpload[] = [];
-      const remainingSlots = 4 - images.length;
-      
-      for (let i = 0; i < Math.min(files.length, remainingSlots); i++) {
-        const file = files[i];
-        newImages.push({
-          id: Math.random().toString(36).substr(2, 9),
-          file,
-          preview: URL.createObjectURL(file),
-          label: imageLabels[images.length + i]
-        });
-      }
-      
-      setImages([...images, ...newImages]);
-    }
-  };
-
-  const removeImage = (id: string) => {
-    setImages(images.filter(img => img.id !== id));
   };
 
   const addProduct = useMutation(addProductMutation);
@@ -160,15 +128,19 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
 
   useEffect(() => {
     const previews = photoPreviews.current;
-    return () => Object.values(previews).forEach((preview) => URL.revokeObjectURL(preview));
+    return () => previews.forEach(url => URL.revokeObjectURL(url));
   }, []);
 
-  const choosePhoto = (slot: PhotoSlot, file: File) => {
-    const previous = photoPreviews.current[slot];
-    if (previous) URL.revokeObjectURL(previous);
-    const preview = URL.createObjectURL(file);
-    photoPreviews.current[slot] = preview;
-    setPhotoDrafts((drafts) => ({ ...drafts, [slot]: { file, preview } }));
+  const choosePhoto = (slot: PhotoSlot, file?: File) => {
+    const previous = active.drafts[slot]?.preview;
+    if (previous) {
+      URL.revokeObjectURL(previous);
+      photoPreviews.current.delete(previous);
+    }
+    const draft = file ? { file, preview: URL.createObjectURL(file) } : null;
+    if (draft) photoPreviews.current.add(draft.preview);
+    setColors(rows => rows.map(row => row.id === active.id
+      ? { ...row, drafts: { ...row.drafts, [slot]: draft } } : row));
   };
 
   // Helper function to resize image to max 2MB
@@ -252,9 +224,48 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
     return await finishProductUpload({ uploadId });
   };
 
+  const uploadGalleries = async () => {
+    const galleries = [];
+    for (const row of colors) {
+      const images: Partial<Record<PhotoSlot, string>> = {};
+      for (const [slot, label] of photoViews) {
+        const draft = row.drafts[slot];
+        if (draft) {
+          setUploadProgress(`Uploading ${row.name} · ${label}…`);
+          // Retain the upload receipt for retries after a later photo fails.
+          const reference = draft.reference ?? await uploadImage(draft.file);
+          setColors(rows => rows.map(c => c.id === row.id
+            ? { ...c, drafts: { ...c.drafts, [slot]: { ...draft, reference } } } : c));
+          images[slot] = reference;
+        } else {
+          const saved = previewOf(row, slot);
+          if (saved) images[slot] = saved;
+        }
+      }
+      galleries.push({ color: row.name.trim(), images });
+    }
+    return galleries;
+  };
+
   const handleSubmit = async () => {
+    const nextColors = colors.map(({name, picker}) => ({ name: name.trim(), picker }));
+    const colorsChanged = nextColors.length !== original?.colors.length ||
+      nextColors.some((c, i) => c.name !== original?.colors[i]?.name || c.picker !== original?.colors[i]?.picker);
+    const galleryChanged = colorsChanged || colors.some(c => Object.keys(c.drafts).length);
+    if (galleryChanged) {
+      if (nextColors.some(c => !c.name || !/^#[a-f0-9]{6}$/i.test(c.picker)) ||
+          new Set(nextColors.map(c => c.name.toLowerCase())).size !== nextColors.length) {
+        setToast({ message: 'Give every colour a unique name and a valid hex code.', type: 'error' });
+        return;
+      }
+      const missing = colors.find(row => !previewOf(row, 'cover_image'));
+      if (missing) {
+        setActiveId(missing.id);
+        setToast({ message: `Add a cover photo for ${missing.name}.`, type: 'error' });
+        return;
+      }
+    }
     if (original) {
-      const nextColors = colors.filter((color) => color.name.trim());
       const categoryChanged = mainCategory !== (original.category?.main_category ?? '')
         || subCategory !== (original.category?.sub_category ?? '')
         || subSubCategory !== (original.category?.sub_sub_category ?? '');
@@ -266,7 +277,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         ...(productName !== original.product_name && { product_name: productName }),
         ...(productDescription !== original.product_description && { product_description: productDescription }),
         ...(material !== original.material && { material }),
-        ...(JSON.stringify(nextColors) !== JSON.stringify(original.colors ?? []) && { colors: nextColors }),
+        ...(colorsChanged && { colors: nextColors }),
         ...(categoryChanged && { category: { main_category: mainCategory, sub_category: subCategory, sub_sub_category: subSubCategory } }),
         ...(sizeChanged && { size: { fit, available_sizes: availableSizes } }),
         ...(priceChanged && { price: { base_price: Number(basePrice), discount: Number(discount) } }),
@@ -275,24 +286,13 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
 
       try {
         setToast(null);
-        const editedViews = photoViews.filter(([slot]) => photoDrafts[slot]);
-        if (editedViews.length && photoViews.some(([slot]) => !photoDrafts[slot] && !original.product_images?.[slot])) {
-          setToast({ message: 'Add all five product photos before saving photo changes.', type: 'error' });
-          return;
-        }
         setIsSubmitting(true);
-        const photos = [];
-        for (const [slot, label] of editedViews) {
-          const draft = photoDrafts[slot];
-          if (!draft) continue;
-          setUploadProgress(`Uploading ${label.toLowerCase()} photo…`);
-          const reference = draft.reference ?? await uploadImage(draft.file);
-          setPhotoDrafts((drafts) => ({ ...drafts, [slot]: { ...draft, reference } }));
-          photos.push({ slot, reference, previousUrl: original.product_images?.[slot] ?? null });
-        }
-        if (photos.length || Object.keys(updates).length) {
+        if (galleryChanged || Object.keys(updates).length) {
+          const photos = galleryChanged
+            ? { galleries: await uploadGalleries(), previousGalleryVersion: original.galleryVersion ?? 0 }
+            : {};
           setUploadProgress('Saving changes…');
-          await editProduct({ productId: original._id, ...updates, ...(photos.length && { photos }) });
+          await editProduct({ productId: original._id, ...updates, ...photos });
         }
         dialogRef.current?.close();
       } catch (error) {
@@ -341,52 +341,13 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setToast({ message: 'Please enter a valid stock quantity', type: 'error' });
       return;
     }
-    if (!coverImage.file || images.length !== photoViews.length - 1) {
-      setToast({ message: 'Add all five product photos before publishing.', type: 'error' });
-      return;
-    }
 
     try {
       setIsSubmitting(true);
-      setUploadProgress('Starting upload...');
-      console.log('Starting product submission...');
-      
-      // Upload images to Convex storage
-      const productImages: {
-        cover_image?: string;
-        front_image?: string;
-        left_image?: string;
-        back_image?: string;
-        right_image?: string;
-      } = {};
-      
-      const totalImages = (coverImage.file ? 1 : 0) + images.length;
-      let uploadedCount = 0;
-      
-      // Upload cover image
-      if (coverImage.file) {
-        setUploadProgress(`Uploading cover image... (${uploadedCount + 1}/${totalImages})`);
-        console.log('Uploading cover image...');
-        productImages.cover_image = await uploadImage(coverImage.file);
-        uploadedCount++;
-        console.log('Cover image uploaded:', productImages.cover_image);
-      }
-      
-      // Upload additional images
-      const imageKeys = ['front_image', 'left_image', 'back_image', 'right_image'] as const;
-      for (let i = 0; i < images.length; i++) {
-        if (images[i].file) {
-          setUploadProgress(`Uploading ${imageLabels[i]}... (${uploadedCount + 1}/${totalImages})`);
-          console.log(`Uploading ${imageKeys[i]}...`);
-          productImages[imageKeys[i]] = await uploadImage(images[i].file);
-          uploadedCount++;
-          console.log(`${imageKeys[i]} uploaded:`, productImages[imageKeys[i]]);
-        }
-      }
-
+      const galleries = await uploadGalleries();
       const productData = {
         product_name: productName,
-        colors: colors.filter(c => c.name.trim()),
+        colors: nextColors,
         category: {
           main_category: mainCategory,
           sub_category: subCategory,
@@ -403,18 +364,17 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         material: material,
         product_description: productDescription,
         stock: parseInt(stock),
-        product_images: productImages,
+        galleries,
       };
       
       setUploadProgress('Saving product details...');
-      console.log('Submitting product data:', productData);
-      const result = await addProduct(productData);
-      console.log('Product added successfully:', result);
+      await addProduct(productData);
       setUploadProgress('Product added successfully!');
       
       // Reset form
       setProductName('');
-      setColors([{ name: '', picker: '#000000' }]);
+      setColors([blankColor(0)]);
+      setActiveId(0);
       setMainCategory('');
       setSubCategory('');
       setSubSubCategory('');
@@ -425,9 +385,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setMaterial('');
       setProductDescription('');
       setStock('');
-      setCoverImage({ file: null, preview: null });
-      setImages([]);
-      
+      photoPreviews.current.forEach(url => URL.revokeObjectURL(url));
+      photoPreviews.current.clear();
       setToast({ message: 'Product added successfully!', type: 'success' });
       onSuccess?.();
       setTimeout(() => {
@@ -490,126 +449,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
 
         {/* Content */}
         <div className="p-6">
-          <div className={original ? '' : 'grid gap-6 lg:grid-cols-3'}>
-            {/* Left Column - Image Upload */}
-            {!original && <div className="bg-white rounded-xl p-6">
-              <h3 className="text-sm font-medium text-neutral-700 mb-4">Product photos (all five required)</h3>
-              
-              {/* Cover Image Upload */}
-              <div 
-                onClick={() => coverInputRef.current?.click()}
-                className="border-2 border-dashed border-neutral-200 rounded-lg p-8 mb-4 cursor-pointer hover:border-[#171717] transition-colors bg-neutral-50"
-              >
-                {coverImage.preview ? (
-                  <div className="relative">
-                    <img src={coverImage.preview} alt="Cover" className="w-full h-48 object-cover rounded-lg" />
-                  </div>
-                ) : (
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-[#F5F5F5] rounded-lg flex items-center justify-center mx-auto mb-3">
-                      <Upload className="text-[#171717]" size={24} />
-                    </div>
-                    <p className="text-[#171717] font-medium mb-1">Upload Image</p>
-                    <p className="text-xs text-neutral-500">Upload a cover image for your product.</p>
-                    <p className="text-xs text-neutral-400 mt-1">
-                      File Format <span className="text-black">jpeg, png</span> Recommended Size{' '}
-                      <span className="text-black">600x600 (1:1)</span>
-                    </p>
-                  </div>
-                )}
-              </div>
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept="image/jpeg,image/png"
-                onChange={handleCoverImageUpload}
-                className="hidden"
-              />
-
-              {/* Additional Images */}
-              <div className="space-y-3">
-                {images.map((image) => (
-                  <div key={image.id} className="flex items-center gap-3 p-3 bg-neutral-50 rounded-lg">
-                    <div className="w-10 h-10 bg-[#F5F5F5] rounded flex items-center justify-center flex-shrink-0">
-                      <Upload className="text-[#171717]" size={18} />
-                    </div>
-                    <span className="text-sm text-black flex-1">{image.label}</span>
-                    <button
-                      onClick={() => removeImage(image.id)}
-                      className="text-neutral-400 hover:text-[#C86565]"
-                    >
-                      <Trash2 size={18} />
-                    </button>
-                  </div>
-                ))}
-                
-                {images.length < 4 && (
-                  <div
-                    onClick={() => imageInputRef.current?.click()}
-                    className="flex items-center gap-3 p-3 bg-neutral-50 rounded-lg cursor-pointer hover:bg-neutral-100"
-                  >
-                    <div className="w-10 h-10 bg-[#F5F5F5] rounded flex items-center justify-center flex-shrink-0">
-                      <Upload className="text-[#171717]" size={18} />
-                    </div>
-                    <span className="text-sm text-neutral-500 flex-1">
-                      {imageLabels[images.length]}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/jpeg,image/png"
-                multiple
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-            </div>}
-
-            {/* Right Columns - Form Fields */}
-            <fieldset disabled={isSubmitting} className="col-span-2 min-w-0 space-y-6">
-              {original && (
-                <fieldset className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4">
-                  <legend className="px-1 text-sm font-semibold text-black">Product photos</legend>
-                  <p className="mb-3 text-sm text-neutral-600">All five views are required when you update photos.</p>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                    {photoViews.map(([slot, label]) => {
-                      const current = original.product_images?.[slot];
-                      const draft = photoDrafts[slot];
-                      const preview = draft?.preview ?? current;
-                      const action = current || draft ? 'Replace' : 'Add';
-                      return (
-                        <div key={slot} className="min-w-0 space-y-2">
-                          {preview ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={preview} alt={`${label} photo`} className="aspect-square w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain" />
-                          ) : (
-                            <div className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-neutral-300 bg-neutral-50 text-xs text-neutral-500">
-                              Missing
-                            </div>
-                          )}
-                          <p className="text-sm font-medium text-neutral-800">{label}</p>
-                          <label className="relative block cursor-pointer rounded-lg border border-neutral-200 px-2 py-1.5 text-center text-sm text-neutral-800 hover:bg-neutral-50 focus-within:ring-2 focus-within:ring-neutral-700">
-                            {action}
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-                              aria-label={`${action} ${label.toLowerCase()} photo`}
-                              className="sr-only"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (file) choosePhoto(slot, file);
-                                event.target.value = '';
-                              }}
-                            />
-                          </label>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              )}
+          <div>
+            <fieldset disabled={isSubmitting} className="min-w-0 space-y-6">
               {/* Row 1 - Product Name */}
               <div>
                 <label htmlFor={`${titleId}-name`} className="block text-sm font-medium text-black mb-2">Product Name</label>
@@ -628,7 +469,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                 <label className="block text-sm font-medium text-black mb-2">Colors</label>
                 <div className="space-y-3">
                   {colors.map((color, index) => (
-                    <div key={index} className="flex flex-wrap gap-2 items-center">
+                    <div key={color.id} className="flex flex-wrap gap-2 items-center">
                       <input
                         type="text"
                         aria-label={`Color ${index + 1} name`}
@@ -666,7 +507,15 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                       />
                       {colors.length > 1 && (
                         <button
-                          onClick={() => setColors(colors.filter((_, i) => i !== index))}
+                          onClick={() => {
+                            for (const draft of Object.values(color.drafts)) {
+                              if (draft) {
+                                URL.revokeObjectURL(draft.preview);
+                                photoPreviews.current.delete(draft.preview);
+                              }
+                            }
+                            setColors(colors.filter(c => c.id !== color.id));
+                          }}
                           aria-label={`Remove color ${index + 1}`}
                           className="p-2 text-[#C86565] hover:bg-[#F7E4E4] rounded-lg"
                         >
@@ -676,7 +525,11 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                     </div>
                   ))}
                   <button
-                    onClick={() => setColors([...colors, { name: '', picker: '#000000' }])}
+                    onClick={() => {
+                      const row = blankColor(nextId.current++);
+                      setColors([...colors, row]);
+                      setActiveId(row.id);
+                    }}
                     className="flex items-center gap-2 px-4 py-2 text-[#171717] hover:bg-[#F5F5F5] rounded-lg font-medium text-sm"
                   >
                     <span className="text-lg">+</span>
@@ -684,6 +537,73 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   </button>
                 </div>
               </div>
+
+              <fieldset className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4 text-black">
+                <legend className="px-1 text-sm font-semibold">Photos by colour</legend>
+                <div className="flex flex-wrap gap-2">
+                  {colors.map((row, index) => (
+                    <button key={row.id} type="button" aria-pressed={active.id === row.id}
+                      onClick={() => setActiveId(row.id)}
+                      className="flex items-center gap-2 rounded-full border border-neutral-200 px-3 py-2 text-sm aria-pressed:border-black aria-pressed:bg-neutral-100">
+                      <span className="size-3 rounded-full border border-black/15" style={{backgroundColor: row.picker}}/>
+                      {row.name || `Colour ${index + 1}`}{!index && ' · Default'}
+                      <span className="text-neutral-500">{photoViews.filter(([slot]) => previewOf(row, slot)).length}/5</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <p>Each colour needs a cover. The other four views are optional.</p>
+                  {active !== colors[0] && <button type="button" className="font-medium underline underline-offset-4"
+                    onClick={() => setColors([active, ...colors.filter(c => c.id !== active.id)])}>Make default</button>}
+                </div>
+                {emptyViews.length > 1 && (
+                  <label className="mb-3 block cursor-pointer rounded-lg border border-dashed border-neutral-300 p-3 text-sm focus-within:ring-2">
+                    <strong>Add multiple photos</strong>
+                    <span className="ml-2 text-neutral-600">{emptyViews.map(([, label]) => label).join(' → ')}</span>
+                    <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                      onChange={event => {
+                        const files = Array.from(event.target.files ?? []);
+                        event.target.value = '';
+                        if (files.length > emptyViews.length) {
+                          setToast({ message: `Choose up to ${emptyViews.length} photos for the remaining views.`, type: 'error' });
+                          return;
+                        }
+                        files.forEach((file, i) => choosePhoto(emptyViews[i][0], file));
+                      }} />
+                  </label>
+                )}
+                {original && !original.colorGalleries && original.colors.length > 1 && (
+                  <p className="mb-3 text-sm text-neutral-600">This listing shares one gallery. Keep those photos with the first colour and add covers for the others when changing photos or colours.</p>
+                )}
+                <PhotoSequence sources={photoViews.flatMap(([slot]) => previewOf(active, slot) || [])}>
+                  {(allowed, settled) => (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                      {photoViews.map(([slot, label]) => {
+                        const url = previewOf(active, slot);
+                        return <div key={slot} className="min-w-0 space-y-2">
+                          <label className="block cursor-pointer space-y-2 rounded-lg focus-within:ring-2">
+                            {url && allowed(url) ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={url} alt={label} onLoad={() => settled(url)} onError={() => settled(url)}
+                                className="aspect-square w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain" />
+                            ) : <div className="grid aspect-square place-items-center rounded-lg border border-dashed border-neutral-300 bg-neutral-50 text-neutral-500">{url ? '…' : '+'}</div>}
+                            <span className="block text-sm font-medium">{label}{slot === 'cover_image' && ' *'}</span>
+                            <span className="block rounded-lg border border-neutral-200 py-1.5 text-center text-sm">{url ? 'Replace' : 'Add'}</span>
+                            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" className="sr-only"
+                              aria-label={`${url ? 'Replace' : 'Add'} ${label.toLowerCase()} photo for ${active.name}`}
+                              onChange={event => {
+                                const file = event.target.files?.[0];
+                                if (file) choosePhoto(slot, file);
+                                event.target.value = '';
+                              }} />
+                          </label>
+                          {url && <button type="button" onClick={() => choosePhoto(slot)} className="w-full text-xs text-neutral-600">Remove</button>}
+                        </div>;
+                      })}
+                    </div>
+                  )}
+                </PhotoSequence>
+              </fieldset>
 
               {/* Row 3 - Category */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

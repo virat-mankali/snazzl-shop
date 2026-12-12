@@ -1,3 +1,4 @@
+import { PhotoSequence } from './PhotoSequence';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { ImageOff, Pencil, Trash2, X } from 'lucide-react';
@@ -15,6 +16,8 @@ export type ProductRecord = {
   product_name: string;
   product_description: string;
   product_images?: Partial<Record<(typeof photoViews)[number][0], string | null>>;
+  colorGalleries?: { color: string; images: ProductRecord['product_images'] }[];
+  galleryVersion?: number;
   brand_store: string;
   category?: {
     main_category?: string;
@@ -83,8 +86,11 @@ export default function ProductDetailsModal({
     }
   }
 
+  const [selected, setSelected] = useState<string>();
+  const active = product.colors.find(c => c.name === selected) ?? product.colors[0];
+  const images = product.colorGalleries?.find(g => g.color === active?.name)?.images ?? product.product_images;
   const photos = photoViews.flatMap(([key, label]) => {
-    const url = product.product_images?.[key];
+    const url = images?.[key];
     return url ? [{ key, label, url }] : [];
   });
   const categoryPath = [
@@ -213,19 +219,32 @@ export default function ProductDetailsModal({
 
       <div className="grid gap-6 p-5 sm:p-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="grid grid-cols-2 content-start gap-3">
-          {photos.map(({ key, label, url }, index) => (
-            <figure key={key} className={index === 0 ? 'col-span-2' : ''}>
-              {/* Use the media URL returned by Convex directly, including legacy storage URLs. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={url}
-                alt={`${label} photo of ${product.product_name}`}
-                loading={index === 0 ? 'eager' : 'lazy'}
-                className="aspect-square w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
-              />
-              <figcaption className="mt-1 text-xs text-neutral-500">{label}</figcaption>
-            </figure>
-          ))}
+          <div className="col-span-2 flex flex-wrap gap-2">
+            {product.colors.map(({name, picker}, index) => (
+              <button key={name} aria-pressed={active?.name === name} onClick={() => setSelected(name)}
+                className="flex items-center gap-2 rounded-full border border-neutral-200 px-3 py-1.5 text-sm aria-pressed:border-black aria-pressed:bg-neutral-100">
+                <span className="size-3 rounded-full border border-black/10" style={{backgroundColor: picker}}/>
+                {name}{index === 0 ? ' · Default' : ''}
+              </button>
+            ))}
+          </div>
+          <PhotoSequence sources={photos.map(photo => photo.url)}>
+            {(allowed, settled) => photos.map(({ key, label, url }, index) => (
+              <figure key={key} className={index === 0 ? 'col-span-2' : ''}>
+                {allowed(url) ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={url}
+                    alt={`${label} photo of ${product.product_name}`}
+                    onLoad={() => settled(url)}
+                    onError={() => settled(url)}
+                    className="aspect-square w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
+                  />
+                ) : <div className="aspect-square rounded-lg bg-neutral-100" />}
+                <figcaption className="mt-1 text-xs text-neutral-500">{label}</figcaption>
+              </figure>
+            ))}
+          </PhotoSequence>
           {photos.length === 0 && (
             <div className="col-span-2 flex aspect-[4/3] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 text-sm text-neutral-500">
               <ImageOff size={24} aria-hidden="true" />
@@ -251,25 +270,6 @@ export default function ProductDetailsModal({
             ))}
           </dl>
 
-          <section>
-            <h3 className="text-sm font-semibold">Colors</h3>
-            {product.colors?.length ? (
-              <ul className="mt-2 flex flex-wrap gap-2">
-                {product.colors.map(({ name, picker }, index) => (
-                  <li key={index} className="flex min-w-0 items-center gap-2 rounded-full border border-neutral-200 px-3 py-1 text-sm">
-                    <span
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
-                      style={{ backgroundColor: picker }}
-                    />
-                    <span className="wrap-anywhere">{name}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-1 text-sm text-neutral-600">No colors listed.</p>
-            )}
-          </section>
         </div>
       </div>
     </dialog>
