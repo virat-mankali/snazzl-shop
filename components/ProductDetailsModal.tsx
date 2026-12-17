@@ -2,6 +2,7 @@ import { PhotoSequence } from './PhotoSequence';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { ImageOff, Pencil, Trash2, X } from 'lucide-react';
+import type { ProductSize, VariantRow } from '@/lib/sizes';
 
 export const photoViews = [
   ['cover_image', 'Cover'],
@@ -31,7 +32,8 @@ export type ProductRecord = {
   stock?: number;
   deliveredUnits?: number;
   material: string;
-  size: { fit: string; available_sizes: number[] };
+  size: { fit: string; available_sizes: ProductSize[] };
+  variantInventory?: VariantRow[];
   colors: { name: string; picker: string }[];
   createdAt: number;
   listingStatus?: 'unpublished';

@@ -13,6 +13,7 @@ import {
 import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
+import { stockedSizes, compareSizes, inferSizeSet, SIZE_SET_NAMES, SIZE_SETS, type ProductSize, type SizeSet, type VariantRow } from '@/lib/sizes';
 
 type PhotoSlot = (typeof photoViews)[number][0];
 type PhotoDraft = { file: File; preview: string; reference?: string };
@@ -50,6 +51,7 @@ function previewOf(row: ColorRow, slot: PhotoSlot) {
 }
 
 const blankColor = (id: number): ColorRow => ({ id, name: '', picker: '#000000', drafts: {} });
+const qtyKey = (rowId: number, size: ProductSize) => `${rowId}|${size}`;
 
 const addProductMutation = makeFunctionReference<"mutation">(
   "products:addProduct"
@@ -93,7 +95,17 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [subCategory, setSubCategory] = useState(original?.category?.sub_category ?? '');
   const [subSubCategory, setSubSubCategory] = useState(original?.category?.sub_sub_category ?? '');
   const [fit, setFit] = useState(original?.size?.fit ?? '');
-  const [availableSizes, setAvailableSizes] = useState(original?.size?.available_sizes ?? []);
+  const [availableSizes, setAvailableSizes] = useState<ProductSize[]>(() => [
+    ...new Set([...(original?.size?.available_sizes ?? []), ...(original?.variantInventory ?? []).map(r => r.size)]),
+  ].sort(compareSizes));
+  const [sizeSet, setSizeSet] = useState<SizeSet>(() => inferSizeSet(availableSizes));
+  // Stock per colour × size, keyed by colour row id so renaming a colour keeps its quantities.
+  const [trackVariants, setTrackVariants] = useState(!original || Boolean(original.variantInventory));
+  const [quantities, setQuantities] = useState<Record<string, string>>(() => Object.fromEntries(
+    (original?.variantInventory ?? []).flatMap(({ color, size, quantity }) => {
+      const id = original?.colors.findIndex(c => c.name === color) ?? -1;
+      return id < 0 ? [] : [[qtyKey(id, size), String(quantity)]];
+    })));
   const [basePrice, setBasePrice] = useState(original ? String(original.price.base_price) : '');
   const [discount, setDiscount] = useState(original ? String(original.price.discount) : '');
   const [material, setMaterial] = useState(original?.material ?? '');
@@ -103,17 +115,36 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [showFitDropdown, setShowFitDropdown] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string>('');
   
-  const commonSizes = [...new Set([28, 30, 32, 34, 36, 38, 40, 42, ...(original?.size?.available_sizes ?? [])])].sort((a, b) => a - b);
+  // Keep selected sizes from other sets visible so they can still be removed.
+  const shownSizes = [...new Set([...SIZE_SETS[sizeSet], ...availableSizes])].sort(compareSizes);
   const selectedMainCategory = getProductCategory(mainCategory);
   const selectedSubCategory = getProductCategorySection(mainCategory, subCategory);
 
-  const toggleSize = (size: number) => {
-    if (availableSizes.includes(size)) {
-      setAvailableSizes(availableSizes.filter(s => s !== size));
-    } else {
-      setAvailableSizes([...availableSizes, size].sort((a, b) => a - b));
-    }
+  const toggleSize = (size: ProductSize) => {
+    setAvailableSizes(availableSizes.includes(size)
+      ? availableSizes.filter(s => s !== size)
+      : [...availableSizes, size].sort(compareSizes));
   };
+
+  /** Rows for every colour × selected size with a quantity entered, or an error message. */
+  const buildVariants = (): VariantRow[] | string => {
+    const rows: VariantRow[] = [];
+    for (const row of colors) {
+      for (const size of availableSizes) {
+        const raw = (quantities[qtyKey(row.id, size)] ?? '').trim();
+        if (!raw) continue;
+        if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+          return `Use a whole number of zero or more for ${row.name.trim() || 'this colour'}, size ${size}.`;
+        }
+        rows.push({ color: row.name.trim(), size, quantity: Number(raw) });
+      }
+    }
+    const unstocked = availableSizes.filter(size => !rows.some(r => r.size === size));
+    if (unstocked.length) return `Enter a quantity for size ${unstocked.join(', ')} in at least one colour, or deselect it.`;
+    return rows;
+  };
+  const variantTotal = colors.reduce((sum, row) => sum + availableSizes.reduce<number>((rowSum, size) =>
+    rowSum + (Number(quantities[qtyKey(row.id, size)]) || 0), 0), 0);
 
   const addProduct = useMutation(addProductMutation);
   const editProduct = useMutation(editProductMutation);
@@ -269,19 +300,48 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       const categoryChanged = mainCategory !== (original.category?.main_category ?? '')
         || subCategory !== (original.category?.sub_category ?? '')
         || subSubCategory !== (original.category?.sub_sub_category ?? '');
+      let sizesToSave = availableSizes;
       const sizeChanged = fit !== (original.size?.fit ?? '')
         || availableSizes.join(',') !== (original.size?.available_sizes ?? []).join(',');
       const priceChanged = basePrice !== String(original.price.base_price) || discount !== String(original.price.discount);
-      const stockChanged = stock !== (original.stock == null ? '' : String(original.stock));
+      let inventory;
+      if (trackVariants) {
+        if (!availableSizes.length) {
+          setToast({ message: 'Select at least one size.', type: 'error' });
+          return;
+        }
+        const variants = buildVariants();
+        if (typeof variants === 'string') {
+          setToast({ message: variants, type: 'error' });
+          return;
+        }
+        sizesToSave = stockedSizes(variants);
+        if (!sizesToSave.length && fit !== original.size.fit) {
+          setToast({ message: 'Restock at least one size before changing the fit.', type: 'error' });
+          return;
+        }
+        // The backend checks variants against colours and sizes, so resend them whenever either changes.
+        if (colorsChanged || sizeChanged || JSON.stringify(variants) !== JSON.stringify(original.variantInventory ?? [])) {
+          inventory = {
+            previousStock: original.stock ?? 0,
+            stock: variants.reduce((sum, r) => sum + r.quantity, 0),
+            variants,
+            ...(original.variantInventory && { previousVariants: original.variantInventory }),
+          };
+        }
+      } else if (stock !== (original.stock == null ? '' : String(original.stock))) {
+        inventory = { previousStock: original.stock ?? 0, stock: stock.trim() ? Number(stock) : NaN };
+      }
       const updates = {
         ...(productName !== original.product_name && { product_name: productName }),
         ...(productDescription !== original.product_description && { product_description: productDescription }),
         ...(material !== original.material && { material }),
         ...(colorsChanged && { colors: nextColors }),
         ...(categoryChanged && { category: { main_category: mainCategory, sub_category: subCategory, sub_sub_category: subSubCategory } }),
-        ...(sizeChanged && { size: { fit, available_sizes: availableSizes } }),
+        // Convex derives an empty size list from inventory and rejects an explicit empty list.
+        ...((sizeChanged || inventory?.variants) && sizesToSave.length > 0 && { size: { fit, available_sizes: sizesToSave } }),
         ...(priceChanged && { price: { base_price: Number(basePrice), discount: Number(discount) } }),
-        ...(stockChanged && { inventory: { previousStock: original.stock ?? 0, stock: stock.trim() ? Number(stock) : NaN } }),
+        ...(inventory && { inventory }),
       };
 
       try {
@@ -337,8 +397,9 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setToast({ message: 'Please enter a product description', type: 'error' });
       return;
     }
-    if (!stock || parseInt(stock) < 0) {
-      setToast({ message: 'Please enter a valid stock quantity', type: 'error' });
+    const variantInventory = buildVariants();
+    if (typeof variantInventory === 'string') {
+      setToast({ message: variantInventory, type: 'error' });
       return;
     }
 
@@ -355,7 +416,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         },
         size: {
           fit: fit,
-          available_sizes: availableSizes
+          available_sizes: stockedSizes(variantInventory)
         },
         price: {
           base_price: parseFloat(basePrice),
@@ -363,7 +424,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         },
         material: material,
         product_description: productDescription,
-        stock: parseInt(stock),
+        stock: variantInventory.reduce((sum, r) => sum + r.quantity, 0),
+        variantInventory,
         galleries,
       };
       
@@ -380,11 +442,12 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setSubSubCategory('');
       setFit('');
       setAvailableSizes([]);
+      setSizeSet('Letter');
+      setQuantities({});
       setBasePrice('');
       setDiscount('');
       setMaterial('');
       setProductDescription('');
-      setStock('');
       photoPreviews.current.forEach(url => URL.revokeObjectURL(url));
       photoPreviews.current.clear();
       setToast({ message: 'Product added successfully!', type: 'success' });
@@ -702,12 +765,27 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                     </div>
                   )}
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-black mb-2">Available Sizes</label>
+                <fieldset className="min-w-0">
+                  <legend className="block text-sm font-medium text-black mb-2">Available Sizes</legend>
+                  <div role="group" aria-label="Size type" className="mb-2 inline-flex rounded-lg border border-neutral-200 bg-white p-0.5">
+                    {SIZE_SET_NAMES.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-pressed={sizeSet === name}
+                        onClick={() => setSizeSet(name)}
+                        className="rounded-md px-3 py-1 text-sm text-neutral-600 aria-pressed:bg-[#171717] aria-pressed:text-white"
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </div>
                   <div className="flex flex-wrap gap-2">
-                    {commonSizes.map((size) => (
+                    {shownSizes.map((size) => (
                       <button
                         key={size}
+                        type="button"
+                        aria-pressed={availableSizes.includes(size)}
                         onClick={() => toggleSize(size)}
                         className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                           availableSizes.includes(size)
@@ -719,8 +797,71 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                       </button>
                     ))}
                   </div>
-                </div>
+                </fieldset>
               </div>
+
+              {/* Stock per colour × size */}
+              {trackVariants ? (
+                <fieldset className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4 text-black">
+                  <legend className="px-1 text-sm font-semibold">Stock by colour and size</legend>
+                  {availableSizes.length ? (
+                    <div className="overflow-x-auto">
+                      <table className="text-sm">
+                        <thead>
+                          <tr>
+                            <th scope="col" className="pr-3 text-left font-medium text-neutral-500">Colour</th>
+                            {availableSizes.map(size => <th key={size} scope="col" className="px-1 text-center font-medium">{size}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {colors.map((row, index) => (
+                            <tr key={row.id}>
+                              <th scope="row" className="whitespace-nowrap pr-3 text-left font-normal">
+                                <span className="mr-2 inline-block size-3 rounded-full border border-black/15 align-middle" style={{ backgroundColor: row.picker }} />
+                                {row.name || `Colour ${index + 1}`}
+                              </th>
+                              {availableSizes.map(size => (
+                                <td key={size} className="p-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    inputMode="numeric"
+                                    aria-label={`Stock for ${row.name || `colour ${index + 1}`}, size ${size}`}
+                                    value={quantities[qtyKey(row.id, size)] ?? ''}
+                                    onChange={(e) => setQuantities({ ...quantities, [qtyKey(row.id, size)]: e.target.value })}
+                                    placeholder="0"
+                                    className="w-16 rounded-lg border border-neutral-200 px-2 py-1.5 text-center focus:outline-none focus:ring-2 focus:ring-[#D4D4D4]"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-neutral-500">Select sizes above to enter stock for each colour.</p>
+                  )}
+                  <p className="mt-3 text-sm text-neutral-600">Total stock: <strong>{variantTotal}</strong>. Enter 0 for sold-out stock. Leave a box empty if that colour doesn’t come in that size.</p>
+                </fieldset>
+              ) : (
+                <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm text-black">
+                  <label htmlFor={`${titleId}-stock`} className="block font-medium mb-2">Stock Quantity</label>
+                  <input
+                    id={`${titleId}-stock`}
+                    type="number"
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    min="0"
+                    className="w-40 px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4D4D4]"
+                  />
+                  <p className="mt-3 text-neutral-600">This listing has one stock total.</p>
+                  <button type="button" onClick={() => setTrackVariants(true)} className="mt-1 font-medium underline underline-offset-4">
+                    Track stock by colour and size instead
+                  </button>
+                </div>
+              )}
 
               {/* Row 5 - Price */}
               <div className="grid grid-cols-2 gap-4">
@@ -750,7 +891,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                 </div>
               </div>
 
-              {/* Row 6 - Material & Stock */}
+              {/* Row 6 - Material */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor={`${titleId}-material`} className="block text-sm font-medium text-black mb-2">Material</label>
@@ -760,18 +901,6 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                     value={material}
                     onChange={(e) => setMaterial(e.target.value)}
                     placeholder="Denim"
-                    className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4D4D4] text-black placeholder:text-neutral-400"
-                  />
-                </div>
-                <div>
-                  <label htmlFor={`${titleId}-stock`} className="block text-sm font-medium text-black mb-2">Stock Quantity</label>
-                  <input
-                    id={`${titleId}-stock`}
-                    type="number"
-                    value={stock}
-                    onChange={(e) => setStock(e.target.value)}
-                    placeholder="100"
-                    min="0"
                     className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4D4D4] text-black placeholder:text-neutral-400"
                   />
                 </div>
