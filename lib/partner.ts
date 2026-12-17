@@ -18,7 +18,7 @@ export type PartnerOrder = {
     productName: string;
     productImage?: string | null;
     selectedColor: string;
-    selectedSize: number;
+    selectedSize: import("./sizes").ProductSize;
     price: number;
     quantity: number;
   }[];
