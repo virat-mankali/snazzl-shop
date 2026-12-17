@@ -13,7 +13,7 @@ import {
 import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
-import { compareSizes, inferSizeSet, SIZE_SET_NAMES, SIZE_SETS, type ProductSize, type SizeSet, type VariantRow } from '@/lib/sizes';
+import { stockedSizes, compareSizes, inferSizeSet, SIZE_SET_NAMES, SIZE_SETS, type ProductSize, type SizeSet, type VariantRow } from '@/lib/sizes';
 
 type PhotoSlot = (typeof photoViews)[number][0];
 type PhotoDraft = { file: File; preview: string; reference?: string };
@@ -139,8 +139,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         rows.push({ color: row.name.trim(), size, quantity: Number(raw) });
       }
     }
-    const unstocked = availableSizes.filter(size => !rows.some(r => r.size === size && r.quantity > 0));
-    if (unstocked.length) return `Enter stock for size ${unstocked.join(', ')} in at least one colour, or deselect it.`;
+    const unstocked = availableSizes.filter(size => !rows.some(r => r.size === size));
+    if (unstocked.length) return `Enter a quantity for size ${unstocked.join(', ')} in at least one colour, or deselect it.`;
     return rows;
   };
   const variantTotal = colors.reduce((sum, row) => sum + availableSizes.reduce<number>((rowSum, size) =>
@@ -300,6 +300,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       const categoryChanged = mainCategory !== (original.category?.main_category ?? '')
         || subCategory !== (original.category?.sub_category ?? '')
         || subSubCategory !== (original.category?.sub_sub_category ?? '');
+      let sizesToSave = availableSizes;
       const sizeChanged = fit !== (original.size?.fit ?? '')
         || availableSizes.join(',') !== (original.size?.available_sizes ?? []).join(',');
       const priceChanged = basePrice !== String(original.price.base_price) || discount !== String(original.price.discount);
@@ -312,6 +313,11 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         const variants = buildVariants();
         if (typeof variants === 'string') {
           setToast({ message: variants, type: 'error' });
+          return;
+        }
+        sizesToSave = stockedSizes(variants);
+        if (!sizesToSave.length && fit !== original.size.fit) {
+          setToast({ message: 'Restock at least one size before changing the fit.', type: 'error' });
           return;
         }
         // The backend checks variants against colours and sizes, so resend them whenever either changes.
@@ -332,7 +338,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         ...(material !== original.material && { material }),
         ...(colorsChanged && { colors: nextColors }),
         ...(categoryChanged && { category: { main_category: mainCategory, sub_category: subCategory, sub_sub_category: subSubCategory } }),
-        ...((sizeChanged || inventory?.variants) && { size: { fit, available_sizes: availableSizes } }),
+        // Convex derives an empty size list from inventory and rejects an explicit empty list.
+        ...((sizeChanged || inventory?.variants) && sizesToSave.length > 0 && { size: { fit, available_sizes: sizesToSave } }),
         ...(priceChanged && { price: { base_price: Number(basePrice), discount: Number(discount) } }),
         ...(inventory && { inventory }),
       };
@@ -409,7 +416,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         },
         size: {
           fit: fit,
-          available_sizes: availableSizes
+          available_sizes: stockedSizes(variantInventory)
         },
         price: {
           base_price: parseFloat(basePrice),
@@ -836,7 +843,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   ) : (
                     <p className="text-sm text-neutral-500">Select sizes above to enter stock for each colour.</p>
                   )}
-                  <p className="mt-3 text-sm text-neutral-600">Total stock: <strong>{variantTotal}</strong>. Leave a box empty if that colour doesn’t come in that size.</p>
+                  <p className="mt-3 text-sm text-neutral-600">Total stock: <strong>{variantTotal}</strong>. Enter 0 for sold-out stock. Leave a box empty if that colour doesn’t come in that size.</p>
                 </fieldset>
               ) : (
                 <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm text-black">

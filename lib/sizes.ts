@@ -27,3 +27,7 @@ export function inferSizeSet(sizes: readonly ProductSize[]): SizeSet {
     return hits(name) > hits(best) ? name : best;
   });
 }
+
+export function stockedSizes(rows: readonly VariantRow[]) {
+  return [...new Set(rows.filter(row => row.quantity > 0).map(row => row.size))].sort(compareSizes);
+}
