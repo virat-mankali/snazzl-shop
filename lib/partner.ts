@@ -3,7 +3,7 @@ import {
   type PaginationOptions,
   type PaginationResult,
 } from "convex/server";
-export type PartnerOrder = {
+export type PartnerOrder = import("@/components/PidgeDelivery").PidgeOrder & {
   _id: string;
   singleStore: boolean;
   orderId: string;

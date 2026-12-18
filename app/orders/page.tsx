@@ -6,6 +6,7 @@ import { makeFunctionReference } from "convex/server";
 import ShopAuthGuard from "@/components/ShopAuthGuard";
 import ShopSidebar from "@/components/ShopSidebar";
 import ShopTopbar from "@/components/ShopTopbar";
+import PidgeDelivery from "@/components/PidgeDelivery";
 import OTPVerificationModal from "@/components/OTPVerificationModal";
 import { ordersQuery, changeStatus, type PartnerOrder } from "@/lib/partner";
 import { dateLabel, money } from "@/lib/earnings";
@@ -158,6 +159,7 @@ function Orders({
                   </p>
                 )}
                 <OrderItems order={order} />
+                <PidgeDelivery order={order} />
                 <div className="flex justify-between">
                   <span>
                     {order.paymentMethod === "cod"
@@ -167,7 +169,7 @@ function Orders({
                   <strong>{money(Math.round(order.amount * 100))}</strong>
                 </div>
                 <div className="flex flex-wrap gap-2 text-sm">
-                  {order.singleStore &&
+                  {order.singleStore && !order.pidgeEligible &&
                     ["new", "pending", "confirmed"].includes(
                       order.orderStatus,
                     ) && (
@@ -178,7 +180,7 @@ function Orders({
                         Accept order
                       </button>
                     )}
-                  {order.singleStore &&
+                  {order.singleStore && !order.pidge?.cancelAs && !order.pidge?.review &&
                     [
                       "new",
                       "pending",
@@ -189,7 +191,7 @@ function Orders({
                     ].includes(order.orderStatus) && (
                       <button
                         disabled={busy}
-                        onClick={() => decide(order.orderId, "rejected")}
+                        onClick={() => { if (!order.pidge || window.confirm("Request cancellation of this Pidge delivery?")) void decide(order.orderId, "rejected"); }}
                       >
                         {order.singleStore &&
                         ["new", "pending", "confirmed"].includes(
@@ -199,7 +201,7 @@ function Orders({
                           : "Cancel order"}
                       </button>
                     )}
-                  {order.singleStore && order.orderStatus === "started" && (
+                  {order.singleStore && !order.pidge && order.orderStatus === "started" && (
                     <button onClick={() => setOtp(order.orderId)}>
                       Verify pickup OTP
                     </button>

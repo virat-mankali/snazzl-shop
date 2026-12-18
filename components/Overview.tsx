@@ -24,6 +24,7 @@ import {
   changeStatus,
   type PartnerOrder,
 } from "@/lib/partner";
+import PidgeDelivery from "./PidgeDelivery";
 import ShopSidebar from "./ShopSidebar";
 import ShopTopbar from "./ShopTopbar";
 
@@ -57,10 +58,11 @@ function OrderSummary({ order }: { order: PartnerOrder }) {
       <p className="text-sm">
         {order.items.map((i) => i.productName + " × " + i.quantity).join(", ")}
       </p>
+      <PidgeDelivery order={order} />
       {order.singleStore &&
         ["new", "pending", "confirmed"].includes(order.orderStatus) && (
           <div className="flex gap-2">
-            {(["accepted", "rejected"] as const).map((status) => (
+            {(["accepted", "rejected"] as const).filter(status => status !== "accepted" || !order.pidgeEligible).map((status) => (
               <button
                 className="rounded border px-3 py-1 text-sm disabled:opacity-50"
                 disabled={busy}
