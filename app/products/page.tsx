@@ -12,18 +12,13 @@ import ShopAuthGuard from "@/components/ShopAuthGuard";
 import ShopSidebar from "@/components/ShopSidebar";
 import ShopTopbar from "@/components/ShopTopbar";
 import Toast from "@/components/Toast";
-import { useMutation, usePaginatedQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   makeFunctionReference,
   type PaginationOptions,
   type PaginationResult,
 } from "convex/server";
-import { productCategories } from "@/lib/productCategories";
-
-const categories = [
-  "All Products",
-  ...productCategories.map((category) => category.label),
-];
+import { productOptions } from "@/lib/productCategories";
 
 const timeFilters = [
   { label: "Past 14 days", value: "14" },
@@ -54,6 +49,8 @@ function getSalePrice({ base_price, discount }: ProductRecord["price"]) {
 }
 
 function Inventory() {
+  const options = useQuery(productOptions, {});
+  const categories = ["All Products", ...(options?.categories.map(category => category.label) ?? [])];
   const [selectedCategory, setSelectedCategory] = useState("All Products");
   const [days, setDays] = useState("");
   const [since, setSince] = useState(0);

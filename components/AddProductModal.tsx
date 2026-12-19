@@ -2,14 +2,10 @@
 
 import { useEffect, useId, useState, useRef } from 'react';
 import { X, ChevronDown } from 'lucide-react';
-import { useAction, useMutation } from 'convex/react';
+import { useAction, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { ConvexError } from 'convex/values';
-import {
-  getProductCategory,
-  getProductCategorySection,
-  productCategories,
-} from '@/lib/productCategories';
+import { productOptions } from '@/lib/productCategories';
 import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
@@ -24,18 +20,6 @@ interface AddProductModalProps {
   onSuccess?: () => void;
   product?: ProductRecord;
 }
-
-const FITS = [
-  'Slim Fit',
-  'Regular Fit',
-  'Relaxed Fit',
-  'Skinny Fit',
-  'Tapered Fit',
-  'Oversized Fit',
-  'Comfort Fit',
-  'Loose Fit',
-  'Tailored Fit'
-];
 
 type ColorRow = {
   id: number;
@@ -117,8 +101,9 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   
   // Keep selected sizes from other sets visible so they can still be removed.
   const shownSizes = [...new Set([...SIZE_SETS[sizeSet], ...availableSizes])].sort(compareSizes);
-  const selectedMainCategory = getProductCategory(mainCategory);
-  const selectedSubCategory = getProductCategorySection(mainCategory, subCategory);
+  const options = useQuery(productOptions, isOpen ? {} : 'skip');
+  const selectedMainCategory = options?.categories.find(category => category.label === mainCategory);
+  const selectedSubCategory = selectedMainCategory?.sections.find(section => section.title === subCategory);
 
   const toggleSize = (size: ProductSize) => {
     setAvailableSizes(availableSizes.includes(size)
@@ -674,6 +659,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   <label htmlFor="main-category" className="block text-sm font-medium text-black mb-2">Main Category</label>
                   <select
                     id="main-category"
+                    disabled={!options}
                     value={mainCategory}
                     onChange={(event) => {
                       setMainCategory(event.target.value);
@@ -682,8 +668,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                     }}
                     className="w-full px-4 py-2 border border-neutral-200 rounded-lg bg-white text-black focus:outline-none focus:ring-2 focus:ring-neutral-300"
                   >
-                    <option value="">Select category</option>
-                    {productCategories.map((category) => (
+                    <option value="">{options ? 'Select category' : 'Loading categories…'}</option>
+                    {options?.categories.map((category) => (
                       <option key={category.label} value={category.label}>{category.label}</option>
                     ))}
                   </select>
@@ -693,7 +679,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   <select
                     id="sub-category"
                     value={subCategory}
-                    disabled={!mainCategory}
+                    disabled={!selectedMainCategory}
                     onChange={(event) => {
                       setSubCategory(event.target.value);
                       setSubSubCategory('');
@@ -741,6 +727,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   <label className="block text-sm font-medium text-black mb-2">Fit</label>
                   <button
                     type="button"
+                    disabled={!options}
                     onClick={() => setShowFitDropdown(!showFitDropdown)}
                     className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4D4D4] text-black text-left flex items-center justify-between"
                   >
@@ -749,7 +736,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   </button>
                   {showFitDropdown && (
                     <div className="absolute z-20 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                      {FITS.map((fitOption) => (
+                      {options?.fits.map((fitOption) => (
                         <button
                           key={fitOption}
                           type="button"
