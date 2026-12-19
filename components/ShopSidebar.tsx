@@ -3,6 +3,7 @@
 import {
   BarChart2,
   ClipboardList,
+  Headset,
   LayoutDashboard,
   Package,
   Wallet,
@@ -15,7 +16,8 @@ type ShopSidebarItem =
   | "products"
   | "orders"
   | "earnings"
-  | "analytics";
+  | "analytics"
+  | "support";
 
 type ShopSidebarProps = {
   activeItem: ShopSidebarItem;
@@ -46,6 +48,12 @@ const navItems = [
     label: "Analytics",
     href: "/analytics",
     icon: BarChart2,
+  },
+  {
+    id: "support",
+    label: "Contact Support",
+    href: "/support",
+    icon: Headset,
   },
 ] satisfies {
   id: ShopSidebarItem;
