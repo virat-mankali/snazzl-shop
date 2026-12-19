@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import ShopAvailability from "./ShopAvailability";
 
 type ShopSidebarItem =
   | "overview"
@@ -65,7 +66,7 @@ const navItems = [
 export default function ShopSidebar({ activeItem }: ShopSidebarProps) {
   return (
     <aside className="w-16 sm:w-[248px] shrink-0 border-r border-neutral-200/80 bg-[#171717] text-white">
-      <div className="sticky top-0 flex h-screen flex-col px-2 sm:px-4 py-5">
+      <div className="sticky top-0 flex h-dvh flex-col overflow-y-auto px-2 sm:px-4 py-5">
         <div className="flex items-center gap-3 rounded-xl bg-white/5 px-1 sm:px-3 py-3 ring-1 ring-white/10">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white">
             <Image
@@ -84,7 +85,9 @@ export default function ShopSidebar({ activeItem }: ShopSidebarProps) {
           </div>
         </div>
 
-        <nav className="mt-7 space-y-1.5">
+        {activeItem !== "support" && <ShopAvailability />}
+
+        <nav className="mt-5 mb-5 space-y-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeItem === item.id;
