@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 import Toast from "./Toast";
@@ -84,14 +85,16 @@ export default function ShopAvailability() {
       >
         {hint}
       </p>
-      {failed && (
-        <div role="alert">
-          <Toast
-            message="Couldn’t update your shop status. Please try again."
-            onClose={() => setFailed(false)}
-          />
-        </div>
-      )}
+      {failed &&
+        createPortal(
+          <div role="alert">
+            <Toast
+              message="Couldn’t update your shop status. Please try again."
+              onClose={() => setFailed(false)}
+            />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
