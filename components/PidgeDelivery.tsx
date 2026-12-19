@@ -1,14 +1,10 @@
 "use client";
 
-import { useAction, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 import { useState } from "react";
 
-type Estimate = { network: string; price: number; pickupNow: boolean };
 type Parcel = { orderId: string; packedWeightGrams: number };
-const check = makeFunctionReference<"action", Parcel, Estimate[]>(
-  "pidge:quote",
-);
 const accept = makeFunctionReference<
   "mutation",
   Parcel & { status: "accepted" },
@@ -29,7 +25,6 @@ export type PidgeOrder = {
 };
 
 export default function PidgeDelivery({ order }: { order: PidgeOrder }) {
-  const estimate = useAction(check);
   const dispatch = useMutation(accept);
   const [grams, setGrams] = useState("500");
   const [busy, setBusy] = useState(false);
@@ -38,38 +33,15 @@ export default function PidgeDelivery({ order }: { order: PidgeOrder }) {
   const { pidge, orderId } = order;
   const weight = Number(grams);
   const valid = Number.isInteger(weight) && weight >= 500 && weight <= 2000;
-  async function submit(book: boolean) {
+  async function submit() {
     if (!valid || busy) return;
     setBusy(true);
     setMessage("");
     try {
       const parcel = { orderId, packedWeightGrams: weight };
-      if (book) {
-        await dispatch({ ...parcel, status: "accepted" });
-      } else {
-        const quotes = await estimate(parcel);
-        setMessage(
-          quotes.length
-            ? quotes
-                .map(
-                  (q) =>
-                    q.network +
-                    " · ₹" +
-                    q.price.toFixed(2) +
-                    (q.pickupNow
-                      ? " estimated"
-                      : " · immediate pickup unavailable"),
-                )
-                .join(" / ")
-            : "No Hyderabad quote available. Check coverage before booking.",
-        );
-      }
+      await dispatch({ ...parcel, status: "accepted" });
     } catch {
-      setMessage(
-        book
-          ? "Could not confirm booking. Refresh the order and check its status before trying again."
-          : "Quote unavailable. Check the pickup and delivery details.",
-      );
+      setMessage("Could not confirm booking. Refresh the order and check its status before trying again.");
     } finally {
       setBusy(false);
       setConfirm(false);
@@ -90,7 +62,7 @@ export default function PidgeDelivery({ order }: { order: PidgeOrder }) {
               existing booking in Pidge.
             </p>
           ) : pidge.cancelAs ? (
-            <p>Cancellation requested. Keep the parcel until Pidge confirms.</p>
+            <p>Hold the parcel and contact operations to cancel the booking in Pidge.</p>
           ) : (
             <>
               <p>
@@ -140,23 +112,23 @@ export default function PidgeDelivery({ order }: { order: PidgeOrder }) {
               ? "This requests a real rider for " +
                 orderId +
                 " and may incur a delivery fee."
-              : "Weigh the packed order. Checking the price does not book a rider."}
+              : "Weigh the sealed parcel before accepting. Pidge bills Snazzl separately."}
           </p>
           {message && <p role="status">{message}</p>}
           <div className="flex flex-wrap gap-2">
-            <button
+            {confirm && <button
               type="button"
-              disabled={busy || !valid}
+              disabled={busy}
               className="rounded-lg border bg-white px-3 py-2 disabled:opacity-50"
-              onClick={() => (confirm ? setConfirm(false) : void submit(false))}
+              onClick={() => setConfirm(false)}
             >
-              {confirm ? "Back" : "Check price"}
-            </button>
+              Back
+            </button>}
             <button
               type="button"
               disabled={busy || !valid}
               className="rounded-lg bg-neutral-900 px-3 py-2 text-white disabled:opacity-50"
-              onClick={() => (confirm ? void submit(true) : setConfirm(true))}
+              onClick={() => (confirm ? void submit() : setConfirm(true))}
             >
               {busy
                 ? "Please wait…"

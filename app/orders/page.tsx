@@ -191,14 +191,14 @@ function Orders({
                     ].includes(order.orderStatus) && (
                       <button
                         disabled={busy}
-                        onClick={() => { if (!order.pidge || window.confirm("Request cancellation of this Pidge delivery?")) void decide(order.orderId, "rejected"); }}
+                        onClick={() => { if (!order.pidge || window.confirm("Flag this delivery for cancellation? Contact operations to cancel it in Pidge.")) void decide(order.orderId, "rejected"); }}
                       >
                         {order.singleStore &&
                         ["new", "pending", "confirmed"].includes(
                           order.orderStatus,
                         )
                           ? "Reject order"
-                          : "Cancel order"}
+                          : order.pidge ? "Flag for cancellation" : "Cancel order"}
                       </button>
                     )}
                   {order.singleStore && !order.pidge && order.orderStatus === "started" && (
