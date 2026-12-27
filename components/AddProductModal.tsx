@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useState, useRef } from 'react';
 import { X, ChevronDown } from 'lucide-react';
-import { useAction, useMutation, useQuery } from 'convex/react';
+import { useAction, useMutation, useQuery, useConvexAuth } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { ConvexError } from 'convex/values';
 import { productOptions } from '@/lib/productCategories';
+import FitPreview from './FitPreview';
+import { previewQuery, checkRows, mergeRows, type Draft } from '@/lib/fit';
 import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
@@ -82,6 +84,19 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [availableSizes, setAvailableSizes] = useState<ProductSize[]>(() => [
     ...new Set([...(original?.size?.available_sizes ?? []), ...(original?.variantInventory ?? []).map(r => r.size)]),
   ].sort(compareSizes));
+  const { isAuthenticated } = useConvexAuth();
+  const [fitDraft, setFitDraft] = useState<Draft>();
+  const fitContext = JSON.stringify([mainCategory, subSubCategory]);
+  const originalContext = JSON.stringify([original?.category?.main_category, original?.category?.sub_sub_category]);
+  const preview = useQuery(previewQuery,
+    isAuthenticated && isOpen && mainCategory && subSubCategory && availableSizes.length
+      ? { main: mainCategory, type: subSubCategory, sizes: availableSizes }
+      : 'skip');
+  const activeDraft: Draft = fitDraft?.context === fitContext ? fitDraft : {
+    context: fitContext,
+    rows: originalContext === fitContext ? original?.fitSizing?.rows ?? [] : [],
+    stretch: originalContext === fitContext ? original?.fitSizing?.stretch ?? 'unknown' : 'unknown',
+  };
   const [sizeSet, setSizeSet] = useState<SizeSet>(() => inferSizeSet(availableSizes));
   // Stock per colour × size, keyed by colour row id so renaming a colour keeps its quantities.
   const [trackVariants, setTrackVariants] = useState(!original || Boolean(original.variantInventory));
@@ -264,6 +279,16 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   };
 
   const handleSubmit = async () => {
+    if (preview === undefined && mainCategory && subSubCategory && availableSizes.length) {
+      setToast({ message: 'Wait for the size preview to load before saving.', type: 'error' });
+      return;
+    }
+    const sizing = preview ? { rows: mergeRows(preview.rows, activeDraft.rows), stretch: activeDraft.stretch } : null;
+    const invalid = sizing && checkRows(sizing.rows);
+    if (invalid) {
+      setToast({ message: invalid, type: 'error' });
+      return;
+    }
     const nextColors = colors.map(({name, picker}) => ({ name: name.trim(), picker }));
     const colorsChanged = nextColors.length !== original?.colors.length ||
       nextColors.some((c, i) => c.name !== original?.colors[i]?.name || c.picker !== original?.colors[i]?.picker);
@@ -318,6 +343,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         inventory = { previousStock: original.stock ?? 0, stock: stock.trim() ? Number(stock) : NaN };
       }
       const updates = {
+        ...((fitDraft?.context === fitContext || (original.fitSizing && (sizeChanged || fitContext !== originalContext)))
+          && { sizing: { previousVersion: original.fitVersion ?? 0, value: sizing } }),
         ...(productName !== original.product_name && { product_name: productName }),
         ...(productDescription !== original.product_description && { product_description: productDescription }),
         ...(material !== original.material && { material }),
@@ -392,6 +419,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setIsSubmitting(true);
       const galleries = await uploadGalleries();
       const productData = {
+        ...(fitDraft?.context === fitContext && sizing && { fitSizing: sizing }),
         product_name: productName,
         colors: nextColors,
         category: {
@@ -426,6 +454,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setSubCategory('');
       setSubSubCategory('');
       setFit('');
+      setFitDraft(undefined);
       setAvailableSizes([]);
       setSizeSet('Letter');
       setQuantities({});
@@ -786,6 +815,14 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   </div>
                 </fieldset>
               </div>
+
+              {preview ? <FitPreview key={fitContext} preview={preview} draft={activeDraft}
+                onChange={setFitDraft} productId={original?._id} /> : null}
+              {mainCategory && subSubCategory && availableSizes.length > 0 && !preview && (
+                <p className="text-xs text-neutral-500">{preview === undefined
+                  ? 'Loading size preview…'
+                  : 'Shoppers will see the size labels only. Fit guidance is unavailable for this combination.'}</p>
+              )}
 
               {/* Stock per colour × size */}
               {trackVariants ? (

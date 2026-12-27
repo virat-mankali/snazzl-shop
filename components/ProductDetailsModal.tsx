@@ -2,6 +2,7 @@ import { PhotoSequence } from './PhotoSequence';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { ImageOff, Pencil, Trash2, X } from 'lucide-react';
+import type { Sizing } from '@/lib/fit';
 import type { ProductSize, VariantRow } from '@/lib/sizes';
 
 export const photoViews = [
@@ -34,6 +35,8 @@ export type ProductRecord = {
   material: string;
   size: { fit: string; available_sizes: ProductSize[] };
   variantInventory?: VariantRow[];
+  fitSizing?: Sizing;
+  fitVersion?: number;
   colors: { name: string; picker: string }[];
   createdAt: number;
   listingStatus?: 'unpublished';
@@ -111,6 +114,7 @@ export default function ProductDetailsModal({
     ['Material', product.material],
     ['Fit', product.size?.fit],
     ['Available sizes', product.size?.available_sizes?.join(', ')],
+    ['Adjusted sizing', product.fitSizing?.rows.map(row => row.size).join(', ')],
     ['Added on', product.createdAt ? new Date(product.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : undefined],
     ['Product ID', product._id],
   ];
