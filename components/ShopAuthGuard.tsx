@@ -3,23 +3,18 @@
 import { useClerk } from "@clerk/nextjs";
 import { useShopAuth } from "../hooks/useShopAuth";
 import { ReactNode } from "react";
-import { makeFunctionReference } from "convex/server";
 import { useConvexAuth, useQuery } from "convex/react";
+import { partnerWorkspace } from "@/lib/branches";
+import ManageStores from "./ManageStores";
 import Toast from "./Toast";
-
-const readyQuery = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  boolean
->("partnerShop:ready");
 
 export default function ShopAuthGuard({ children }: { children: ReactNode }) {
   const { isLoading, isAuthorized, showError, setShowError } = useShopAuth();
 
   const { signOut } = useClerk();
   const session = useConvexAuth();
-  const ready = useQuery(
-    readyQuery,
+  const workspace = useQuery(
+    partnerWorkspace,
     isAuthorized && session.isAuthenticated ? {} : "skip",
   );
   if (isLoading || (isAuthorized && session.isLoading)) {
@@ -62,10 +57,11 @@ export default function ShopAuthGuard({ children }: { children: ReactNode }) {
         </button>
       </main>
     );
-  if (!ready)
+  if (workspace?.kind === "owner") return <ManageStores workspace={workspace} />;
+  if (!workspace?.ready)
     return (
       <main className="p-8" role="status">
-        {ready === false
+        {workspace?.ready === false
           ? "Preparing your store’s order history…"
           : "Loading your store…"}
       </main>
