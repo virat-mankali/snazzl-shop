@@ -5,19 +5,17 @@ import { Search, Plus, Package } from "lucide-react";
 import ProductCard from "@/components/ProductCard";
 import ProductDetailsModal, {
   type ListingAction,
-  type ProductRecord,
 } from "@/components/ProductDetailsModal";
 import AddProductModal from "@/components/AddProductModal";
 import ShopAuthGuard from "@/components/ShopAuthGuard";
 import ShopSidebar from "@/components/ShopSidebar";
 import ShopTopbar from "@/components/ShopTopbar";
 import Toast from "@/components/Toast";
+import BulkDiscountBar from "@/components/BulkDiscountBar";
+import SaleForm from "@/components/SaleForm";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import {
-  makeFunctionReference,
-  type PaginationOptions,
-  type PaginationResult,
-} from "convex/server";
+import { makeFunctionReference } from "convex/server";
+import { getSalePrice, inventory } from "@/lib/inventory";
 import { productOptions } from "@/lib/productCategories";
 
 const timeFilters = [
@@ -27,26 +25,11 @@ const timeFilters = [
   { label: "Past 365 days", value: "365" },
 ];
 
-const inventory = makeFunctionReference<
-  "query",
-  {
-    paginationOpts: PaginationOptions;
-    search: string;
-    category?: string;
-    since: number;
-    outOfStock: boolean;
-  },
-  PaginationResult<ProductRecord>
->("products:partnerInventory");
 const setListingStatus = makeFunctionReference<
   "mutation",
   { productId: string; status: ListingAction },
   null
 >("productEdits:setListingStatus");
-
-function getSalePrice({ base_price, discount }: ProductRecord["price"]) {
-  return discount > 0 ? Math.round(base_price * (1 - discount / 100)) : null;
-}
 
 function Inventory() {
   const options = useQuery(productOptions, {});
@@ -62,6 +45,13 @@ function Inventory() {
   );
   const [isEditingProduct, setIsEditingProduct] = useState(false);
   const [notice, setNotice] = useState("");
+  // Null outside select mode. Kept while searching and filtering, so products can be gathered across views.
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const [creatingSale, setCreatingSale] = useState(false);
+  const togglePicked = (id: string) =>
+    setPicked((ids) =>
+      ids?.includes(id) ? ids.filter((other) => other !== id) : [...(ids ?? []), id],
+    );
   const updateListing = useMutation(setListingStatus);
 
   const {
@@ -109,6 +99,13 @@ function Inventory() {
               className="h-9 w-64 rounded-lg border border-neutral-200 bg-neutral-50 pl-9 pr-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#171717] focus:bg-white focus:ring-3 focus:ring-[#D4D4D4]"
             />
           </div>
+          <button
+            aria-pressed={picked !== null}
+            onClick={() => setPicked(picked ? null : [])}
+            className="h-9 rounded-lg border px-4 text-sm font-medium hover:bg-neutral-50"
+          >
+            {picked ? "Cancel" : "Select"}
+          </button>
           <button
             onClick={() => setShowAddModal(true)}
             className="flex h-9 items-center gap-2 rounded-lg bg-[#171717] px-4 text-sm font-medium text-white shadow-sm shadow-black/10 transition hover:bg-[#404040]"
@@ -172,6 +169,28 @@ function Inventory() {
               </select>
             </div>
           </div>
+          {picked && visibleProducts.length > 0 && (
+            <div className="mb-3 flex gap-4 text-sm font-medium">
+              <button
+                onClick={() =>
+                  setPicked([
+                    ...new Set([...picked, ...visibleProducts.map((p) => p._id)]),
+                  ])
+                }
+                className="underline underline-offset-4"
+              >
+                Select all loaded ({visibleProducts.length})
+              </button>
+              {picked.length > 0 && (
+                <button
+                  onClick={() => setPicked([])}
+                  className="underline underline-offset-4"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
           {/* Products Grid */}
           {status === "LoadingFirstPage" ? (
             <p>Loading inventory…</p>
@@ -193,7 +212,8 @@ function Inventory() {
                 <ProductCard
                   key={product._id}
                   id={product._id}
-                  onOpen={setSelectedProductId}
+                  onOpen={picked ? togglePicked : setSelectedProductId}
+                  selected={picked?.includes(product._id)}
                   unpublished={product.listingStatus === "unpublished"}
                   name={product.product_name}
                   image={product.product_images?.cover_image || undefined}
@@ -221,6 +241,16 @@ function Inventory() {
             </button>
           )}
           {status === "LoadingMore" && <p>Loading more products…</p>}
+          {picked && (
+            <BulkDiscountBar
+              productIds={picked}
+              onCreateSale={() => setCreatingSale(true)}
+              onDone={(message) => {
+                setPicked(null);
+                setNotice(message);
+              }}
+            />
+          )}
         </main>
 
         {selectedProduct && (
@@ -248,6 +278,18 @@ function Inventory() {
             isOpen
             product={selectedProduct}
             onClose={() => setIsEditingProduct(false)}
+          />
+        )}
+
+        {creatingSale && picked && (
+          <SaleForm
+            productIds={picked}
+            onClose={() => setCreatingSale(false)}
+            onSaved={() => {
+              setCreatingSale(false);
+              setPicked(null);
+              setNotice("Sale created. Manage it on the Sales page.");
+            }}
           />
         )}
 

@@ -11,6 +11,8 @@ interface ProductCardProps {
   categoryPath?: string;
   onOpen: (id: string) => void;
   unpublished?: boolean;
+  /** Set while choosing products; the card then toggles instead of opening. */
+  selected?: boolean;
 }
 
 function ProductCard({
@@ -24,15 +26,21 @@ function ProductCard({
   categoryPath,
   onOpen,
   unpublished,
+  selected,
 }: ProductCardProps) {
   return (
-    <div className="relative overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-neutral-300 hover:shadow-md focus-within:ring-2 focus-within:ring-neutral-800 focus-within:ring-offset-2">
+    <div className={`relative overflow-hidden rounded-xl border ${selected ? "border-[#171717] ring-2 ring-[#171717]" : "border-neutral-200"} bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-neutral-300 hover:shadow-md focus-within:ring-2 focus-within:ring-neutral-800 focus-within:ring-offset-2`}>
       <div className="relative aspect-[4/3] bg-neutral-100">
         {image ? <img
           src={image}
           alt={name}
           className="w-full h-full object-cover"
         /> : <span className="grid h-full place-items-center text-sm text-neutral-500">No photo</span>}
+        {selected !== undefined && (
+          <span aria-hidden="true" className={`absolute left-3 top-3 grid size-6 place-items-center rounded-md border text-sm font-bold ${selected ? 'border-[#171717] bg-[#171717] text-white' : 'border-neutral-400 bg-white'}`}>
+            {selected ? '✓' : ''}
+          </span>
+        )}
         {salePrice != null && (
           <div className="absolute right-3 top-3 rounded-full bg-[#171717] px-2.5 py-1 shadow-sm">
             <span className="text-xs font-semibold text-white">Sale</span>
@@ -73,8 +81,9 @@ function ProductCard({
       </div>
       <button
         type="button"
-        aria-haspopup="dialog"
-        aria-label={`View details for ${name}`}
+        aria-haspopup={selected === undefined ? 'dialog' : undefined}
+        aria-pressed={selected}
+        aria-label={selected === undefined ? `View details for ${name}` : `Select ${name}`}
         onClick={() => onOpen(id)}
         className="absolute inset-0 cursor-pointer rounded-xl focus:outline-none"
       />

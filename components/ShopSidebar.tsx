@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BadgePercent,
   BarChart2,
   ClipboardList,
   Headset,
@@ -15,6 +16,7 @@ import ShopAvailability from "./ShopAvailability";
 type ShopSidebarItem =
   | "overview"
   | "products"
+  | "sales"
   | "orders"
   | "earnings"
   | "analytics"
@@ -37,6 +39,7 @@ const navItems = [
     href: "/products",
     icon: Package,
   },
+  { id: "sales", label: "Sales", href: "/sales", icon: BadgePercent },
   {
     id: "orders",
     label: "Orders",

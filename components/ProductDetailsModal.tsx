@@ -2,7 +2,9 @@ import { PhotoSequence } from './PhotoSequence';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { ImageOff, Pencil, Trash2, X } from 'lucide-react';
+import { useQuery } from 'convex/react';
 import type { Sizing } from '@/lib/fit';
+import { salesQuery } from '@/lib/sales';
 import type { ProductSize, VariantRow } from '@/lib/sizes';
 
 export const photoViews = [
@@ -30,6 +32,9 @@ export type ProductRecord = {
     base_price: number;
     discount: number;
   };
+  /** The partner's own discount and the sale beating it; both absent when no sale sets the price. */
+  ownDiscount?: number;
+  saleId?: string;
   stock?: number;
   deliveredUnits?: number;
   material: string;
@@ -98,6 +103,8 @@ export default function ProductDetailsModal({
     const url = images?.[key];
     return url ? [{ key, label, url }] : [];
   });
+  const sales = useQuery(salesQuery, product.saleId ? {} : 'skip');
+  const saleName = sales?.find(sale => sale._id === product.saleId)?.name;
   const categoryPath = [
     product.category?.main_category,
     product.category?.sub_category,
@@ -108,7 +115,11 @@ export default function ProductDetailsModal({
     ['Store', product.brand_store],
     ['Category', categoryPath],
     ['Base price', currency.format(product.price.base_price)],
-    ['Discount', `${product.price.discount}%`],
+    ['Discount', `${Number(product.price.discount.toFixed(2))}%`],
+    ...(product.saleId ? [
+      ['Price set by', saleName ? `Sale: ${saleName}` : 'A live sale'],
+      ['Your own discount', `${product.ownDiscount ?? 0}%`],
+    ] : []),
     ['Selling price', currency.format(salePrice ?? product.price.base_price)],
     ['Stock', product.stock],
     ['Material', product.material],
