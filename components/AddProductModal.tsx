@@ -106,7 +106,9 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       return id < 0 ? [] : [[qtyKey(id, size), String(quantity)]];
     })));
   const [basePrice, setBasePrice] = useState(original ? String(original.price.base_price) : '');
-  const [discount, setDiscount] = useState(original ? String(original.price.discount) : '');
+  // During a sale, edit the partner's own discount rather than the sale's.
+  const originalDiscount = original ? String(original.ownDiscount ?? original.price.discount) : '';
+  const [discount, setDiscount] = useState(originalDiscount);
   const [material, setMaterial] = useState(original?.material ?? '');
   const [productDescription, setProductDescription] = useState(original?.product_description ?? '');
   const [stock, setStock] = useState(original?.stock == null ? '' : String(original.stock));
@@ -313,7 +315,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       let sizesToSave = availableSizes;
       const sizeChanged = fit !== (original.size?.fit ?? '')
         || availableSizes.join(',') !== (original.size?.available_sizes ?? []).join(',');
-      const priceChanged = basePrice !== String(original.price.base_price) || discount !== String(original.price.discount);
+      const priceChanged = basePrice !== String(original.price.base_price) || discount !== originalDiscount;
       let inventory;
       if (trackVariants) {
         if (!availableSizes.length) {
@@ -353,6 +355,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
         // Convex derives an empty size list from inventory and rejects an explicit empty list.
         ...((sizeChanged || inventory?.variants) && sizesToSave.length > 0 && { size: { fit, available_sizes: sizesToSave } }),
         ...(priceChanged && { price: { base_price: Number(basePrice), discount: Number(discount) } }),
+        ...(priceChanged && original.saleId && { discountIsOwn: true }),
         ...(inventory && { inventory }),
       };
 
@@ -912,6 +915,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                     max="100"
                     className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4D4D4] text-black placeholder:text-neutral-400"
                   />
+                  {original?.saleId && <p className="mt-1 text-xs text-neutral-600">A live sale gives customers a better price. This discount applies when the sale ends.</p>}
                 </div>
               </div>
 
