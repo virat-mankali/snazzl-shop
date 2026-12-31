@@ -5,7 +5,7 @@ import { ImageOff, Pencil, Trash2, X } from 'lucide-react';
 import { useQuery } from 'convex/react';
 import type { Sizing } from '@/lib/fit';
 import { salesQuery } from '@/lib/sales';
-import type { ProductSize, VariantRow } from '@/lib/sizes';
+import { stockedSizes, type ProductSize, type VariantRow } from '@/lib/sizes';
 
 export const photoViews = [
   ['cover_image', 'Cover'],
@@ -111,6 +111,8 @@ export default function ProductDetailsModal({
     product.category?.sub_sub_category,
   ].filter(Boolean).join(' / ');
 
+  const variants = active && product.variantInventory?.filter(row => row.color === active.name);
+  const available = variants ? stockedSizes(variants) : product.size?.available_sizes;
   const details = [
     ['Store', product.brand_store],
     ['Category', categoryPath],
@@ -121,11 +123,12 @@ export default function ProductDetailsModal({
       ['Your own discount', `${product.ownDiscount ?? 0}%`],
     ] : []),
     ['Selling price', currency.format(salePrice ?? product.price.base_price)],
-    ['Stock', product.stock],
+    [variants ? 'Total stock' : 'Stock', product.stock],
+    ...(variants ? [[`Stock for ${active.name}`, variants.reduce((sum, row) => sum + row.quantity, 0)]] : []),
     ['Material', product.material],
     ['Fit', product.size?.fit],
-    ['Available sizes', product.size?.available_sizes?.join(', ')],
-    ['Adjusted sizing', product.fitSizing?.rows.map(row => row.size).join(', ')],
+    ['Available sizes', available?.join(', ') || (variants ? 'Sold out' : undefined)],
+    ['Adjusted sizing', product.fitSizing?.rows.filter(row => !variants || available?.includes(row.size)).map(row => row.size).join(', ')],
     ['Added on', product.createdAt ? new Date(product.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : undefined],
     ['Product ID', product._id],
   ];

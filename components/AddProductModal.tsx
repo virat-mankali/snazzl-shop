@@ -11,7 +11,7 @@ import { previewQuery, checkRows, mergeRows, type Draft } from '@/lib/fit';
 import { PhotoSequence } from './PhotoSequence';
 import Toast from './Toast';
 import { photoViews, type ProductRecord } from './ProductDetailsModal';
-import { stockedSizes, compareSizes, inferSizeSet, SIZE_SET_NAMES, SIZE_SETS, type ProductSize, type SizeSet, type VariantRow } from '@/lib/sizes';
+import { buildVariants, inventoryForColor, stockedSizes, compareSizes, inferSizeSet, SIZE_SET_NAMES, SIZE_SETS, type ColorInventory, type ProductSize, type SizeSet } from '@/lib/sizes';
 
 type PhotoSlot = (typeof photoViews)[number][0];
 type PhotoDraft = { file: File; preview: string; reference?: string };
@@ -23,7 +23,7 @@ interface AddProductModalProps {
   product?: ProductRecord;
 }
 
-type ColorRow = {
+type ColorRow = ColorInventory & {
   id: number;
   name: string;
   picker: string;
@@ -36,8 +36,7 @@ function previewOf(row: ColorRow, slot: PhotoSlot) {
   return draft === null ? undefined : draft?.preview ?? row.saved?.[slot];
 }
 
-const blankColor = (id: number): ColorRow => ({ id, name: '', picker: '#000000', drafts: {} });
-const qtyKey = (rowId: number, size: ProductSize) => `${rowId}|${size}`;
+const blankColor = (id: number): ColorRow => ({ id, name: '', picker: '#000000', drafts: {}, sizes: [], quantities: {} });
 
 const addProductMutation = makeFunctionReference<"mutation">(
   "products:addProduct"
@@ -69,21 +68,27 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [colors, setColors] = useState<ColorRow[]>(() => original?.colors?.length
     ? original.colors.map((color, id) => ({
         ...color, id, drafts: {},
+        ...inventoryForColor(original.variantInventory ?? [], color.name),
         saved: id === 0 ? original.product_images : original.colorGalleries?.find(g => g.color === color.name)?.images,
       }))
     : [{ ...blankColor(0), saved: original?.product_images }]);
   const nextId = useRef(colors.length);
   const [activeId, setActiveId] = useState(0);
   const active = colors.find(row => row.id === activeId) ?? colors[0];
+  const activeName = active.name.trim() || `Colour ${colors.indexOf(active) + 1}`;
   const emptyViews = photoViews.filter(([slot]) => !previewOf(active, slot));
   const photoPreviews = useRef(new Set<string>());
   const [mainCategory, setMainCategory] = useState(original?.category?.main_category ?? '');
   const [subCategory, setSubCategory] = useState(original?.category?.sub_category ?? '');
   const [subSubCategory, setSubSubCategory] = useState(original?.category?.sub_sub_category ?? '');
   const [fit, setFit] = useState(original?.size?.fit ?? '');
-  const [availableSizes, setAvailableSizes] = useState<ProductSize[]>(() => [
-    ...new Set([...(original?.size?.available_sizes ?? []), ...(original?.variantInventory ?? []).map(r => r.size)]),
-  ].sort(compareSizes));
+  const [trackVariants, setTrackVariants] = useState(!original || Boolean(original.variantInventory));
+  const [sharedSizes, setSharedSizes] = useState<ProductSize[]>(original?.size?.available_sizes ?? []);
+  const selectedSizes = trackVariants ? active.sizes : sharedSizes;
+  // The fit chart spans every colour, including temporarily sold-out sizes.
+  const availableSizes = trackVariants
+    ? [...new Set(colors.flatMap(row => row.sizes))].sort(compareSizes)
+    : sharedSizes;
   const { isAuthenticated } = useConvexAuth();
   const [fitDraft, setFitDraft] = useState<Draft>();
   const fitContext = JSON.stringify([mainCategory, subSubCategory]);
@@ -98,13 +103,6 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
     stretch: originalContext === fitContext ? original?.fitSizing?.stretch ?? 'unknown' : 'unknown',
   };
   const [sizeSet, setSizeSet] = useState<SizeSet>(() => inferSizeSet(availableSizes));
-  // Stock per colour × size, keyed by colour row id so renaming a colour keeps its quantities.
-  const [trackVariants, setTrackVariants] = useState(!original || Boolean(original.variantInventory));
-  const [quantities, setQuantities] = useState<Record<string, string>>(() => Object.fromEntries(
-    (original?.variantInventory ?? []).flatMap(({ color, size, quantity }) => {
-      const id = original?.colors.findIndex(c => c.name === color) ?? -1;
-      return id < 0 ? [] : [[qtyKey(id, size), String(quantity)]];
-    })));
   const [basePrice, setBasePrice] = useState(original ? String(original.price.base_price) : '');
   // During a sale, edit the partner's own discount rather than the sale's.
   const originalDiscount = original ? String(original.ownDiscount ?? original.price.discount) : '';
@@ -117,36 +115,24 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
   const [uploadProgress, setUploadProgress] = useState<string>('');
   
   // Keep selected sizes from other sets visible so they can still be removed.
-  const shownSizes = [...new Set([...SIZE_SETS[sizeSet], ...availableSizes])].sort(compareSizes);
+  const shownSizes = [...new Set([...SIZE_SETS[sizeSet], ...selectedSizes])].sort(compareSizes);
   const options = useQuery(productOptions, isOpen ? {} : 'skip');
   const selectedMainCategory = options?.categories.find(category => category.label === mainCategory);
   const selectedSubCategory = selectedMainCategory?.sections.find(section => section.title === subCategory);
 
   const toggleSize = (size: ProductSize) => {
-    setAvailableSizes(availableSizes.includes(size)
-      ? availableSizes.filter(s => s !== size)
-      : [...availableSizes, size].sort(compareSizes));
+    const sizes = selectedSizes.includes(size)
+      ? selectedSizes.filter(s => s !== size)
+      : [...selectedSizes, size].sort(compareSizes);
+    if (trackVariants) {
+      setColors(colors.map(row => row.id === active.id ? { ...row, sizes } : row));
+    } else {
+      setSharedSizes(sizes);
+    }
   };
 
-  /** Rows for every colour × selected size with a quantity entered, or an error message. */
-  const buildVariants = (): VariantRow[] | string => {
-    const rows: VariantRow[] = [];
-    for (const row of colors) {
-      for (const size of availableSizes) {
-        const raw = (quantities[qtyKey(row.id, size)] ?? '').trim();
-        if (!raw) continue;
-        if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
-          return `Use a whole number of zero or more for ${row.name.trim() || 'this colour'}, size ${size}.`;
-        }
-        rows.push({ color: row.name.trim(), size, quantity: Number(raw) });
-      }
-    }
-    const unstocked = availableSizes.filter(size => !rows.some(r => r.size === size));
-    if (unstocked.length) return `Enter a quantity for size ${unstocked.join(', ')} in at least one colour, or deselect it.`;
-    return rows;
-  };
-  const variantTotal = colors.reduce((sum, row) => sum + availableSizes.reduce<number>((rowSum, size) =>
-    rowSum + (Number(quantities[qtyKey(row.id, size)]) || 0), 0), 0);
+  const variantTotal = colors.reduce((sum, row) => sum + row.sizes.reduce<number>((rowSum, size) =>
+    rowSum + (Number(row.quantities[size]) || 0), 0), 0);
 
   const addProduct = useMutation(addProductMutation);
   const editProduct = useMutation(editProductMutation);
@@ -322,9 +308,15 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
           setToast({ message: 'Select at least one size.', type: 'error' });
           return;
         }
-        const variants = buildVariants();
-        if (typeof variants === 'string') {
-          setToast({ message: variants, type: 'error' });
+        // Older listings can include a gallery colour with no inventory rows.
+        const variants = buildVariants(colors.filter(row => {
+          const saved = original.colors[row.id];
+          return row.sizes.length || !saved || !original.variantInventory ||
+            original.variantInventory.some(variant => variant.color === saved.name);
+        }));
+        if (!Array.isArray(variants)) {
+          setActiveId(variants.id);
+          setToast({ message: variants.message, type: 'error' });
           return;
         }
         sizesToSave = stockedSizes(variants);
@@ -412,9 +404,10 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setToast({ message: 'Please enter a product description', type: 'error' });
       return;
     }
-    const variantInventory = buildVariants();
-    if (typeof variantInventory === 'string') {
-      setToast({ message: variantInventory, type: 'error' });
+    const variantInventory = buildVariants(colors);
+    if (!Array.isArray(variantInventory)) {
+      setActiveId(variantInventory.id);
+      setToast({ message: variantInventory.message, type: 'error' });
       return;
     }
 
@@ -458,9 +451,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
       setSubSubCategory('');
       setFit('');
       setFitDraft(undefined);
-      setAvailableSizes([]);
       setSizeSet('Letter');
-      setQuantities({});
       setBasePrice('');
       setDiscount('');
       setMaterial('');
@@ -754,8 +745,8 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
               </div>
 
               {/* Row 4 - Size */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="relative">
+              <div className="space-y-6">
+                <div className="relative sm:w-1/2">
                   <label className="block text-sm font-medium text-black mb-2">Fit</label>
                   <button
                     type="button"
@@ -785,7 +776,22 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   )}
                 </div>
                 <fieldset className="min-w-0">
-                  <legend className="block text-sm font-medium text-black mb-2">Available Sizes</legend>
+                  <legend className="mb-2 text-sm font-medium text-black">
+                    {trackVariants ? 'Sizes and stock by colour' : 'Available sizes for all colours'}
+                  </legend>
+                  {trackVariants && (
+                    <div role="group" aria-label="Inventory colour" className="mb-4 flex flex-wrap gap-2">
+                      {colors.map((row, index) => (
+                        <button key={row.id} type="button" aria-pressed={active.id === row.id}
+                          onClick={() => setActiveId(row.id)}
+                          className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-black aria-pressed:border-black aria-pressed:bg-neutral-100">
+                          <span className="size-3 rounded-full border border-black/15" style={{ backgroundColor: row.picker }} />
+                          <span className="wrap-anywhere font-medium">{row.name.trim() || `Colour ${index + 1}`}</span>
+                          <span className="text-xs text-neutral-600">{row.sizes.join(', ') || 'Select sizes'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div role="group" aria-label="Size type" className="mb-2 inline-flex rounded-lg border border-neutral-200 bg-white p-0.5">
                     {SIZE_SET_NAMES.map((name) => (
                       <button
@@ -804,10 +810,10 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                       <button
                         key={size}
                         type="button"
-                        aria-pressed={availableSizes.includes(size)}
+                        aria-pressed={selectedSizes.includes(size)}
                         onClick={() => toggleSize(size)}
                         className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                          availableSizes.includes(size)
+                          selectedSizes.includes(size)
                             ? 'bg-[#171717] text-white'
                             : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
                         }`}
@@ -816,6 +822,39 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                       </button>
                     ))}
                   </div>
+                  {trackVariants && (
+                    <div className="mt-4 rounded-xl border border-neutral-200 bg-white p-4 text-sm text-black">
+                      <div className="flex flex-wrap justify-between gap-2 font-medium">
+                        <span className="wrap-anywhere">Stock for {activeName}</span>
+                        <span className="text-neutral-600">Total across colours: {variantTotal}</span>
+                      </div>
+                      {active.sizes.length ? (
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          {active.sizes.map(size => (
+                            <label key={size} className="grid gap-1">
+                              {size}
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputMode="numeric"
+                                aria-label={`Stock for ${activeName}, size ${size}`}
+                                value={active.quantities[size] ?? ''}
+                                onChange={event => {
+                                  const quantities = { ...active.quantities, [size]: event.target.value };
+                                  setColors(colors.map(row => row.id === active.id ? { ...row, quantities } : row));
+                                }}
+                                className="w-20 rounded-lg border border-neutral-200 px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-neutral-300"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      ) : null}
+                      <p className="mt-2 text-neutral-600">{active.sizes.length
+                        ? 'Enter 0 for a sold-out size. Deselect sizes this colour doesn’t come in.'
+                        : `Select sizes above to enter stock for ${activeName}.`}</p>
+                    </div>
+                  )}
                 </fieldset>
               </div>
 
@@ -827,52 +866,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   : 'Shoppers will see the size labels only. Fit guidance is unavailable for this combination.'}</p>
               )}
 
-              {/* Stock per colour × size */}
-              {trackVariants ? (
-                <fieldset className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4 text-black">
-                  <legend className="px-1 text-sm font-semibold">Stock by colour and size</legend>
-                  {availableSizes.length ? (
-                    <div className="overflow-x-auto">
-                      <table className="text-sm">
-                        <thead>
-                          <tr>
-                            <th scope="col" className="pr-3 text-left font-medium text-neutral-500">Colour</th>
-                            {availableSizes.map(size => <th key={size} scope="col" className="px-1 text-center font-medium">{size}</th>)}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {colors.map((row, index) => (
-                            <tr key={row.id}>
-                              <th scope="row" className="whitespace-nowrap pr-3 text-left font-normal">
-                                <span className="mr-2 inline-block size-3 rounded-full border border-black/15 align-middle" style={{ backgroundColor: row.picker }} />
-                                {row.name || `Colour ${index + 1}`}
-                              </th>
-                              {availableSizes.map(size => (
-                                <td key={size} className="p-1">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    inputMode="numeric"
-                                    aria-label={`Stock for ${row.name || `colour ${index + 1}`}, size ${size}`}
-                                    value={quantities[qtyKey(row.id, size)] ?? ''}
-                                    onChange={(e) => setQuantities({ ...quantities, [qtyKey(row.id, size)]: e.target.value })}
-                                    placeholder="0"
-                                    className="w-16 rounded-lg border border-neutral-200 px-2 py-1.5 text-center focus:outline-none focus:ring-2 focus:ring-[#D4D4D4]"
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-neutral-500">Select sizes above to enter stock for each colour.</p>
-                  )}
-                  <p className="mt-3 text-sm text-neutral-600">Total stock: <strong>{variantTotal}</strong>. Enter 0 for sold-out stock. Leave a box empty if that colour doesn’t come in that size.</p>
-                </fieldset>
-              ) : (
+              {!trackVariants && (
                 <div className="rounded-xl border border-neutral-200 bg-white p-4 text-sm text-black">
                   <label htmlFor={`${titleId}-stock`} className="block font-medium mb-2">Stock Quantity</label>
                   <input
@@ -885,7 +879,7 @@ export default function AddProductModal({ isOpen, onClose, onSuccess, product }:
                   />
                   <p className="mt-3 text-neutral-600">This listing has one stock total.</p>
                   <button type="button" onClick={() => setTrackVariants(true)} className="mt-1 font-medium underline underline-offset-4">
-                    Track stock by colour and size instead
+                    Choose sizes and enter stock separately for each colour
                   </button>
                 </div>
               )}
