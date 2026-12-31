@@ -4,7 +4,7 @@ import { useClerk } from "@clerk/nextjs";
 import { useShopAuth } from "../hooks/useShopAuth";
 import { ReactNode } from "react";
 import { useConvexAuth, useQuery } from "convex/react";
-import { partnerWorkspace } from "@/lib/branches";
+import { currentShop, partnerWorkspace, shopReady } from "@/lib/branches";
 import ManageStores from "./ManageStores";
 import Toast from "./Toast";
 
@@ -13,10 +13,10 @@ export default function ShopAuthGuard({ children }: { children: ReactNode }) {
 
   const { signOut } = useClerk();
   const session = useConvexAuth();
-  const workspace = useQuery(
-    partnerWorkspace,
-    isAuthorized && session.isAuthenticated ? {} : "skip",
-  );
+  const connected = isAuthorized && session.isAuthenticated;
+  const shop = useQuery(currentShop, connected ? {} : "skip");
+  const workspace = useQuery(partnerWorkspace, connected && shop?.isMultiStore ? {} : "skip");
+  const ready = useQuery(shopReady, connected && shop && !shop.isMultiStore ? {} : "skip");
   if (isLoading || (isAuthorized && session.isLoading)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-neutral-50">
@@ -45,7 +45,7 @@ export default function ShopAuthGuard({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!session.isAuthenticated)
+  if (!session.isAuthenticated || shop === null)
     return (
       <main className="p-8">
         Could not connect your shop session.{" "}
@@ -58,10 +58,10 @@ export default function ShopAuthGuard({ children }: { children: ReactNode }) {
       </main>
     );
   if (workspace?.kind === "owner") return <ManageStores workspace={workspace} />;
-  if (!workspace?.ready)
+  if (!ready)
     return (
       <main className="p-8" role="status">
-        {workspace?.ready === false
+        {ready === false
           ? "Preparing your store’s order history…"
           : "Loading your store…"}
       </main>

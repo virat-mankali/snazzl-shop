@@ -34,11 +34,23 @@ export type OwnerWorkspace = {
   pending: BranchDetails[];
 };
 
+// Both lookups exist on the backend that predates multi-store accounts.
+export const currentShop = makeFunctionReference<
+  "query", Record<string, never>, { isOnline: boolean; isMultiStore?: boolean } | null
+>("brandStores:getCurrentBrandStore");
+export const shopReady = makeFunctionReference<
+  "query", Record<string, never>, boolean
+>("partnerShop:ready");
+
 export const partnerWorkspace = makeFunctionReference<
   "query",
   Record<string, never>,
   OwnerWorkspace | { kind: "shop"; ready: boolean }
 >("staffAccounts:partnerWorkspace");
+
+export const deactivateBranch = makeFunctionReference<
+  "mutation", { storeId: string }, null
+>("staffAccounts:deactivateBranch");
 
 export const createBranch = makeFunctionReference<
   "action",

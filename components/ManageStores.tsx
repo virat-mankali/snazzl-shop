@@ -2,10 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import Image from "next/image";
-import { useAction } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { ArrowLeft, CheckCircle2, Plus, Store } from "lucide-react";
-import { branchRequest, createBranch, type BranchDetails, type OwnerWorkspace } from "@/lib/branches";
+import { branchRequest, createBranch, deactivateBranch, type BranchDetails, type OwnerWorkspace } from "@/lib/branches";
 import ProfileButton from "./ProfileButton";
 
 const primary = "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-neutral-900 px-4 text-sm font-medium text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50";
@@ -84,7 +84,7 @@ export default function ManageStores({ workspace }: { workspace: OwnerWorkspace 
                   </li>
                 ))}
                 {stores.map(store => (
-                  <li key={store.id} className="grid gap-3 p-5 sm:grid-cols-2 sm:items-center">
+                  <li key={store.id} className="grid gap-3 p-5 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
                     <div className="min-w-0">
                       <h2 className="break-words font-semibold">{store.storeName}</h2>
                       <p className="mt-1 break-words text-sm text-neutral-600">{store.area}, {store.city}</p>
@@ -94,6 +94,7 @@ export default function ManageStores({ workspace }: { workspace: OwnerWorkspace 
                       <p className="mt-1 break-all text-neutral-600">{store.email}</p>
                       <p className="text-neutral-600">{store.phoneNumber}</p>
                     </div>
+                    <DeactivateBranch store={store} onSuccess={setSuccess} />
                   </li>
                 ))}
               </ul>
@@ -105,6 +106,47 @@ export default function ManageStores({ workspace }: { workspace: OwnerWorkspace 
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+function DeactivateBranch({ store, onSuccess }: {
+  store: OwnerWorkspace["stores"][number];
+  onSuccess: (message: string) => void;
+}) {
+  const deactivate = useMutation(deactivateBranch);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deactivate({ storeId: store.id });
+      onSuccess(`${store.storeName} was deactivated. You can now add another branch.`);
+    } catch (err) {
+      setError(err instanceof ConvexError && typeof err.data === "string"
+        ? err.data : "Could not confirm deactivation. Check the store list and try again.");
+      setBusy(false);
+    }
+  }
+
+  if (!confirm) return (
+    <button className={secondary} aria-label={`Deactivate ${store.storeName}`}
+      onClick={() => { setConfirm(true); onSuccess(""); }}>Deactivate</button>
+  );
+  return (
+    <div className="rounded-lg bg-neutral-50 p-4 text-sm sm:col-span-3">
+      <p className="font-semibold [overflow-wrap:anywhere]">Deactivate {store.storeName}?</p>
+      <p className="mt-1 text-neutral-600">This frees one store slot and keeps the branch history. The manager’s login will remain registered. You can’t undo this here.</p>
+      {error && <p role="alert" className="mt-2 text-red-800">{error}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className={secondary} disabled={busy} onClick={() => { setConfirm(false); setError(""); }}>Cancel</button>
+        <button className="min-h-11 cursor-pointer rounded-lg bg-red-700 px-4 font-medium text-white hover:bg-red-800 disabled:opacity-50"
+          disabled={busy} onClick={remove}>{busy ? "Deactivating…" : "Deactivate branch"}</button>
+      </div>
     </div>
   );
 }

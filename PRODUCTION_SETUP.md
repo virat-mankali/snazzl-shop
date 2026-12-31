@@ -2,6 +2,14 @@
 
 Updated 2026-10-02. Next.js and eslint-config-next are pinned to stable `16.3.8`.
 
+## Multi-store rollout
+
+1. Deploy `snazzl-convex` first. Verify the new store indexes are ready, `staffAccounts:partnerWorkspace` and `staffAccounts:deactivateBranch` are available, and the signed Clerk `user.deleted` webhook reaches `/clerkWebhook`.
+2. Deploy `snazzl-shop` and check that an existing single-store login opens its dashboard. Release the partner mobile update before onboarding owners so they see the web dashboard link.
+3. Deploy `snazzl-admin-webapp` last. Confirm Create Store offers both types, then check that an owner can manage branches on the web.
+
+If a web release goes out early, single stores still use `brandStores:getCurrentBrandStore` and `partnerShop:ready`. Admin only offers multi-store creation when the existing staff list reports support. Keep the backend in place when rolling back a client after owners have been created.
+
 ## Local and Vercel environment
 
 `.env.local` is configured for production and ignored by Git. Fill `CLERK_SECRET_KEY` locally with the Clerk Production secret, then copy the variables into this app's Vercel project under Production. If a Vercel Preview deployment is used for the real production test, explicitly configure the same values in Preview too. Redeploy after changing Vercel variables.

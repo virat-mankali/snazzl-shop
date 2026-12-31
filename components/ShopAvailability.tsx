@@ -5,12 +5,8 @@ import { createPortal } from "react-dom";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { makeFunctionReference } from "convex/server";
 import Toast from "./Toast";
+import { currentShop } from "@/lib/branches";
 
-const currentShop = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  { isOnline: boolean } | null
->("brandStores:getCurrentBrandStore");
 const setOnline = makeFunctionReference<
   "mutation",
   { isOnline: boolean },
